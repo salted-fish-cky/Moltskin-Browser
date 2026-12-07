@@ -398,9 +398,12 @@ async def list_pages(profile_dir: str | Path) -> list[dict[str, Any]]:
         return await session.page_targets()
 
 
-async def new_page(profile_dir: str | Path, url: str = "about:blank") -> dict[str, Any]:
+async def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = True) -> dict[str, Any]:
     async with AsyncCDPBrowserSession(profile_dir) as session:
-        created = await session.call("Target.createTarget", {"url": url or "about:blank"})
+        params: dict[str, Any] = {"url": url or "about:blank"}
+        if background:
+            params["background"] = True
+        created = await session.call("Target.createTarget", params)
         return {"target_id": created["targetId"], "url": url or "about:blank"}
 
 

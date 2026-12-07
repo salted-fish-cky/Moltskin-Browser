@@ -908,12 +908,12 @@ def test_scraper_multi_platform_site_cli_hub_endpoints_and_ui(api, monkeypatch):
     dir_resp = api.get("/api/v1/scraper-ops/site-cli/directory")
     assert dir_resp.status_code == 200
     dir_data = dir_resp.json()["data"]
-    assert dir_data["platforms_count"] == 12
-    assert dir_data["actions_count"] == 41
+    assert dir_data["platforms_count"] == 14
+    assert dir_data["actions_count"] == 105
     yt_site = next(s for s in dir_data["sites"] if s["platform"] == "youtube")
     assert any(m["key"] == "channel" and m["label"] == "频道作品与粉丝" for m in yt_site["actions_meta"])
     all_meta = [m for s in dir_data["sites"] for m in s["actions_meta"]]
-    assert len(all_meta) == 41
+    assert len(all_meta) == 105
     assert all(m["category"] in {c["key"] for c in dir_data["categories"]} for m in all_meta)
     assert all(m["route"] in ("api", "browser") and m["login"] in ("none", "recommended", "required") for m in all_meta)
     hn_top = next(m for s in dir_data["sites"] if s["platform"] == "hn" for m in s["actions_meta"] if m["key"] == "top")

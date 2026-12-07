@@ -61,8 +61,9 @@ class _FakeClient:
     def status(self, profile_id: str) -> dict[str, Any]:
         return {"running": bool(self.profiles[profile_id]["running"])}
 
-    def launch(self, profile_id: str) -> dict[str, Any]:
+    def launch(self, profile_id: str, *, background: bool = False) -> dict[str, Any]:
         self.profiles[profile_id]["running"] = True
+        self.last_launch_background = background
         self.calls.append(("launch", profile_id))
         return {"running": True}
 
@@ -142,6 +143,7 @@ def test_use_profile_existing_and_autocreate() -> None:
     p2 = sess.use_profile("shop-eu", kernel="158.0.8127.88", proxy="socks5://127.0.0.1:1080")
     assert p2["id"] == "p2"
     assert ("launch", "p2") in client.calls
+    assert client.last_launch_background is True
 
     with pytest.raises(BrowserCLIError) as exc_info:
         sess.use_profile("nonexistent", create=False)

@@ -617,9 +617,12 @@ def list_pages(profile_dir: str | Path) -> list[dict[str, Any]]:
         return cdp.page_targets()
 
 
-def new_page(profile_dir: str | Path, url: str = "about:blank") -> dict[str, Any]:
+def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = True) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as cdp:
-        created = cdp.call("Target.createTarget", {"url": url or "about:blank"})
+        params: dict[str, Any] = {"url": url or "about:blank"}
+        if background:
+            params["background"] = True
+        created = cdp.call("Target.createTarget", params)
         return {"target_id": created["targetId"], "url": url or "about:blank"}
 
 

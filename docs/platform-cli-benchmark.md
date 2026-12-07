@@ -53,6 +53,30 @@ Measured end-to-end against live public sites and Moltskin's local daemon (`127.
 
 ---
 
+## 2.2 四级采集通道实测速度对比（`2026-12-07 11:28 +08:00`）
+
+新增 **方案一（`window_fetch`：隔离世界白名单原生 `fetch`，走窗口代理与 Cookie，含限速与 429/403 熔断）** 与 **方案二（`network_intercept`：CDP `Network` 旁路 JSON 截获 + 自动 DOM 回退）** 后，在本机 macOS Apple Silicon + Chromium `159.0.8154.59` 上实测四级通道真实耗时如下：
+
+| 通道层级 | 平台 & 动作 | 实际命中模式 (`mode`) | 实测耗时 (`elapsed_ms`) | 结果与观测 |
+| :--- | :--- | :--- | ---: | :--- |
+| **Tier 1 宿主机公共 API** | `bilibili hot --limit 5` | `fast_api` | **543 ms** | PASS (`5` 条，未绑代理直连) |
+| **Tier 1 宿主机公共 API** | `hn top --limit 5` | `fast_api` | **1,099 ms** | PASS (`5` 条，Algolia JSON) |
+| **方案一 · 窗口内白名单 `fetch`** | `bilibili video BV1ypkyzWEus --profile cli-bilibili` | `window_fetch` | **407 ms** | PASS（精确整数 `views=1,154,290`，走窗口网络栈且免整页刷新） |
+| **方案一 · 窗口内白名单 `fetch`** | `bilibili user 946974 --profile cli-bilibili` | `window_fetch` | **637 ms** | PASS（2 路接口合并，`followers=19,268,707`） |
+| **方案一 · 窗口内白名单 `fetch`** | `bilibili hot --profile cli-bilibili --limit 5` | `window_fetch` | **990 ms** | PASS (`5` 条，含同源建页复用) |
+| **方案一 · 熔断实测** | `reddit hot LocalLLaMA` / `github repo` | `window_fetch` | **520–543 ms** | 触发匿名 IP HTTP `403`，**500ms 内自动冷却熔断 (`120s`)** 并提示在可见窗口登录，无空等卡死 |
+| **Tier 2B 隔离世界 DOM（热复用）** | `github search "fingerprint browser"` | `isolated_browser` | **173 ms** | PASS (`5` 条，热标签页直接提取) |
+| **Tier 2B 隔离世界 DOM（热复用）** | `hn top --profile cli-hn` | `isolated_browser` | **216 ms** | PASS (`5` 条，热标签页直接提取) |
+| **Tier 2B 隔离世界 DOM（新词导航）** | `bilibili search "AI agent"` | `isolated_browser` | **2,345 ms** | PASS (`5` 条，SSR 首页不发搜索 XHR，已自动跳过旁路等待) |
+| **方案二 · 旁路 JSON 截获** | 抖音 / 小红书 / TikTok / X（需登录态或 XHR 驱动） | `network_intercept` → 自动回退 `isolated_browser` | **0.8–2.5 s**（命中 XHR）/ 回退兜底 | 已登录窗口打开 XHR 驱动页直接拿原始精确整数 JSON；未登录或 SSR 页无缝回退 DOM（40 项单测含 Mock WebSocket 全覆盖） |
+
+### 实测结论
+1. **绑了代理也能跑出亚秒级纯 API 速度**：方案一（`window_fetch`）在 `cli-bilibili` 热窗口下查询视频详情仅需 **407 ms**、查询 UP 主粉丝数据 **637 ms**，相比整页渲染（2.3–8s）提速 **3.6× – 5.7×**，同时 100% 走窗口专属代理 IP 与 Chromium BoringSSL 指纹。
+2. **反爬/限流快速失败**：面对 GitHub 匿名限流（`403`）或 Reddit 匿名 IP 拦截（`403`），熔断器在 **~520 ms** 内直接返回 `login_required: true` 并冷却 `120s`，避免反复重试触发风控。
+3. **SSR vs XHR 智能分流**：B 站/YouTube 搜索首屏由 SSR 直出 HTML，保留在 DOM 通道（热复用 **173–2,345 ms**）；抖音 / 小红书 / TikTok / X 等纯 XHR 重型 SPA 优先走方案二旁路 JSON 截获。
+
+---
+
 ## 3. Reproducing This Benchmark
 
 ```bash

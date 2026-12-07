@@ -1987,7 +1987,7 @@
     }
   });
 
-  /* ---------------- 5.5 多平台 CLI 极速采集工作台（12 平台 · 41 动作） ---------------- */
+  /* ---------------- 5.5 多平台 CLI 极速采集工作台（14 平台 · 105 动作） ---------------- */
   const SCLI_PLATFORM_STYLE = {
     youtube: {
       bg: "#ffffff", fg: "#FF0000", svg: "b-youtube", sizeCls: "wide-glyph",
@@ -2033,6 +2033,14 @@
     github: {
       bg: "#181717", fg: "#ffffff", svg: "b-github",
       desc: "支持开源仓库 Star/Fork 详情、关键词搜索与 Trending 趋势榜",
+    },
+    threads: {
+      bg: "#000000", fg: "#ffffff", svg: "b-threads",
+      desc: "支持 Threads 用户主页与帖子、回复转发、关键词搜索与账号发现",
+    },
+    facebook: {
+      bg: "#1877F2", fg: "#ffffff", svg: "b-facebook", sizeCls: "full-bleed",
+      desc: "支持公共主页动态、视频与 Reels、帖子搜索、小组发现与 Marketplace 商品",
     },
     hn: {
       bg: "#FF6600", fg: "#ffffff", svg: "b-ycombinator", sizeCls: "full-bleed",
@@ -2088,6 +2096,14 @@
       { action: "repo", query: "yushui2022/Moltskin-Browser", label: "查本仓库：Moltskin-Browser" },
       { action: "trending", query: "", label: "看 GitHub Trending" },
     ],
+    threads: [
+      { action: "profile", query: "@zuck", label: "查主页：@zuck" },
+      { action: "search", query: "AI agent", label: "搜帖子：AI agent" },
+    ],
+    facebook: [
+      { action: "page", query: "nasa", label: "查主页：nasa" },
+      { action: "search", query: "ai tools", label: "搜帖子：ai tools" },
+    ],
     hn: [
       { action: "top", query: "", label: "看 HN 首页热榜" },
       { action: "search", query: "chromium", label: "搜技术帖：chromium" },
@@ -2096,8 +2112,8 @@
 
   const SCLI_STORE_KEY = "moltskin.scli.state.v3";
   const SCLI_HISTORY_KEY = "moltskin.scli.history.v1";
-  const SCLI_PLAT_ORDER = ["youtube", "tiktok", "douyin", "xhs", "bilibili", "x", "instagram", "amazon", "linkedin", "reddit", "github", "hn"];
-  const SCLI_CAT_ICON = { search: "search", trending: "bolt", user_info: "at", post: "window", comment: "send", transcript: "list", shop: "tag", jobs: "folder" };
+  const SCLI_PLAT_ORDER = ["youtube", "tiktok", "douyin", "xhs", "bilibili", "x", "instagram", "amazon", "linkedin", "reddit", "threads", "facebook", "github", "hn"];
+  const SCLI_CAT_ICON = { search: "search", trending: "bolt", user_info: "at", post: "window", comment: "send", transcript: "list", shop: "tag", jobs: "folder", hashtag: "at", discover: "globe", media: "window" };
   const SCLI_LOGIN_TEXT = { none: "免登录", recommended: "建议登录", required: "需登录" };
   const SCLI_ITEM_METRICS = [
     ["views", "播放"], ["play", "播放"], ["likes", "赞"], ["points", "热度"], ["stars", "Stars"],
@@ -2185,6 +2201,14 @@
     if (h.endsWith("linkedin.com") && /^\/(in|company)\//.test(path)) return { platform: "linkedin", action: "profile" };
     if (h.endsWith("reddit.com") && /^\/r\/[^/]+/.test(path)) return { platform: "reddit", action: "hot", query: path.split("/")[2] };
     if (h === "github.com" && /^\/[^/]+\/[^/]+/.test(path)) return { platform: "github", action: "repo", query: path.split("/").slice(1, 3).join("/") };
+    if (h === "threads.com" || h === "threads.net") {
+      if (/\/post\//.test(path)) return { platform: "threads", action: "post" };
+      if (path.startsWith("/@")) return { platform: "threads", action: "profile" };
+    }
+    if (h === "facebook.com" || h === "fb.com" || h === "fb.watch") {
+      if (/\/(posts|videos|reel|permalink)/.test(path)) return { platform: "facebook", action: "post" };
+      if (/^\/[A-Za-z0-9.]+\/?$/.test(path)) return { platform: "facebook", action: "page" };
+    }
     if (h === "news.ycombinator.com") return { platform: "hn", action: "top", query: "" };
     return null;
   }
@@ -2212,13 +2236,14 @@
   function renderScliStats() {
     const el = $("scliStats");
     if (!el) return;
-    const total = scliEndpoints.length;
     const api = scliEndpoints.filter((e) => e.route === "api").length;
     const free = scliEndpoints.filter((e) => e.login === "none").length;
     const plats = new Set(scliEndpoints.map((e) => e.platform)).size;
     el.innerHTML = [
-      [plats, "覆盖平台"], [total, "可调用接口"], [api, "公共接口直连"], [free, "免登录可用"], ["¥0", "本地执行 / 次"],
-    ].map(([v, k]) => `<div class="smk-stat"><b>${esc(String(v))}</b><span>${esc(k)}</span></div>`).join("");
+      `${plats} 平台`,
+      `${api} 公共直连`,
+      `${free} 免登录`,
+    ].map((t) => `<span>${esc(t)}</span>`).join(`<i aria-hidden="true">·</i>`);
   }
 
   function renderScliFilters() {
@@ -2260,24 +2285,29 @@
     const run = scliRuns.get(key);
     const lastMs = scliPrefs.lastMsByKey[key];
     const latency = typeof lastMs === "number"
-      ? `<span class="smk-lat" title="你本机上次实测耗时">上次 ${lastMs} ms</span>`
-      : (ep.benchmark_ms ? `<span class="smk-lat" title="docs/platform-cli-benchmark.md 真机实测">实测 ${ep.benchmark_ms} ms</span>` : "");
+      ? `<span class="smk-lat" title="本机上次实测耗时">${lastMs} ms</span>`
+      : (ep.benchmark_ms ? `<span class="smk-lat" title="真机实测参考耗时">${ep.benchmark_ms} ms</span>` : "");
     const state = run?.status === "running" ? `<span class="smk-state busy">运行中</span>`
       : run?.status === "ok" ? `<span class="smk-state ok">已有结果</span>`
-      : run?.status === "error" ? `<span class="smk-state err">失败</span>` : "";
+      : run?.status === "error" ? `<span class="smk-state err">失败</span>`
+      : `<span class="smk-card-cta">调试 <span aria-hidden="true">→</span></span>`;
     return `<button type="button" class="smk-card" data-scli-open="${esc(key)}">
       <div class="smk-card-top">
         ${renderScliPlatIcon(ep.platform, "sm")}
         <span class="smk-card-plat">${esc(ep.siteLabel.replace(/\s*\(.*\)$/, ""))}</span>
-        <span class="smk-route ${ep.route}">${ep.route === "api" ? "API 直连" : "指纹窗口"}</span>
+        <span class="smk-route ${ep.route}">${ep.route === "api" ? "公共直连" : "指纹窗口"}</span>
       </div>
-      <code class="smk-card-path">${esc(ep.endpoint)}</code>
-      <div class="smk-card-title">${esc(ep.title)}</div>
+      <div class="smk-card-head">
+        <div class="smk-card-title">${esc(ep.title)}</div>
+        <code class="smk-card-path">${esc(ep.endpoint)}</code>
+      </div>
       <div class="smk-card-desc">${esc(ep.description)}</div>
       <div class="smk-card-foot">
-        <span class="smk-price">¥0 · 本地</span>
-        <span class="smk-login ${ep.login}">${esc(SCLI_LOGIN_TEXT[ep.login] || "")}</span>
-        ${latency}${state}
+        <div class="smk-card-meta">
+          <span class="smk-login ${ep.login}"><i></i>${esc(SCLI_LOGIN_TEXT[ep.login] || "")}</span>
+          ${latency}
+        </div>
+        ${state}
       </div>
     </button>`;
   }
@@ -2314,7 +2344,7 @@
     renderScliFilters();
     renderScliHistory();
     renderScliGrid();
-    if ($("navScraperCliSites")) $("navScraperCliSites").textContent = String(scliEndpoints.length || 41);
+    if ($("navScraperCliSites")) $("navScraperCliSites").textContent = String(scliEndpoints.length || 105);
   }
 
   /* ---------- 调试抽屉 ---------- */
@@ -2342,9 +2372,8 @@
     if ($("scliDrawerDesc")) $("scliDrawerDesc").textContent = ep.description;
     if ($("scliDrawerBadges")) {
       $("scliDrawerBadges").innerHTML = [
-        `<span class="smk-route ${ep.route}">${ep.route === "api" ? "API 直连" : "指纹窗口"}</span>`,
-        `<span class="smk-login ${ep.login}">${esc(SCLI_LOGIN_TEXT[ep.login])}</span>`,
-        `<span class="smk-price">¥0 · 本地执行</span>`,
+        `<span class="smk-route ${ep.route}">${ep.route === "api" ? "公共直连" : "指纹窗口"}</span>`,
+        `<span class="smk-login ${ep.login}"><i></i>${esc(SCLI_LOGIN_TEXT[ep.login])}</span>`,
         ep.benchmark_ms ? `<span class="smk-lat">实测 ${ep.benchmark_ms} ms</span>` : "",
       ].join("");
     }

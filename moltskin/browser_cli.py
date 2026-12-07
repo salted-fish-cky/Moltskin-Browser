@@ -232,6 +232,7 @@ class MoltskinBrowserSession:
         kernel: str = "",
         proxy: str = "",
         os_family: str = "auto",
+        background: bool = True,
     ) -> dict[str, Any]:
         needle = (name_or_id or "").strip()
         if not needle:
@@ -271,7 +272,7 @@ class MoltskinBrowserSession:
         is_running = bool(st.get("running")) or str(st.get("status") or "").lower() in ("running", "starting")
         if not is_running:
             try:
-                self.client.launch(pid)
+                self.client.launch(pid, background=background)
             except BrowserCLIError as exc:
                 if exc.code != "PROFILE_LOCKED":
                     raise

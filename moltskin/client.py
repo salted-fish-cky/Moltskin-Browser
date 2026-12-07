@@ -299,8 +299,9 @@ class MoltskinClient:
     def randomize_chromium(self, profile_id: str, os_family: str = "auto") -> dict[str, Any]:
         return self.reset_fingerprint(profile_id, os_family=os_family)
 
-    def launch(self, profile_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/profiles/{profile_id}/launch")
+    def launch(self, profile_id: str, *, background: bool = False) -> dict[str, Any]:
+        payload = {"background": True} if background else None
+        return self._request("POST", f"/profiles/{profile_id}/launch", json=payload)
 
     def stop(self, profile_id: str) -> dict[str, Any]:
         return self._request("POST", f"/profiles/{profile_id}/stop")

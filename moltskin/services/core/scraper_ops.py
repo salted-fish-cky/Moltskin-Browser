@@ -1742,8 +1742,162 @@ SITE_CLI_ENDPOINT_META: dict[tuple[str, str], tuple[str, str, str, str, list[str
     ("hn", "search"): ("search", "历史讨论搜索", "Algolia 全文检索历史高赞帖子", "none", ["title", "author", "points", "url"]),
 }
 
+SITE_CLI_CATEGORIES["hashtag"] = "话题标签"
+SITE_CLI_CATEGORIES["discover"] = "发现探索"
+SITE_CLI_CATEGORIES["media"] = "媒体内容"
+
+SITE_CLI_ACTION_LABELS.update({
+    "shorts": "Shorts 短视频", "search_channels": "频道搜索", "playlist": "播放列表", "live": "直播回放",
+    "search_users": "用户搜索", "media": "媒体墙", "hashtag": "话题标签", "music": "音乐作品",
+    "reels": "Reels 短片", "tagged": "被标记内容", "company": "公司主页", "people": "人才搜索",
+    "companies": "公司搜索", "ranking": "全站排行榜", "related": "相关推荐", "tags": "视频标签",
+    "weekly": "每周必看", "discover": "发现页", "board": "博主笔记墙", "reviews": "商品评论",
+    "bestsellers": "畅销榜", "new_releases": "新品榜", "deals": "今日特惠", "new": "最新",
+    "issues": "Issue 列表", "releases": "版本发布", "contributors": "贡献者", "ask": "Ask HN",
+    "show": "Show HN", "item": "帖子与评论",
+})
+
+_E = SITE_CLI_PLACEHOLDERS  # noqa: N816
+_E.update({
+    ("youtube", "shorts"): "输入频道 @handle，例如 @MrBeast",
+    ("youtube", "search_channels"): "输入频道关键词，例如 AI 教程",
+    ("youtube", "playlist"): "输入播放列表 ID 或链接",
+    ("youtube", "live"): "输入频道 @handle 查看直播/回放",
+    ("x", "search_users"): "输入用户关键词，例如 founder",
+    ("x", "media"): "输入 X 用户名，例如 @NASA",
+    ("x", "hashtag"): "输入话题（不含 #），例如 AI",
+    ("tiktok", "search_users"): "输入达人关键词，例如 desk setup",
+    ("tiktok", "hashtag"): "输入话题（不含 #），例如 aitools",
+    ("tiktok", "music"): "输入音乐页链接或 ID",
+    ("tiktok", "comments"): "输入 TikTok 视频完整链接",
+    ("instagram", "reels"): "输入账号 @handle，例如 @instagram",
+    ("instagram", "tagged"): "输入账号 @handle，查看被标记帖子",
+    ("linkedin", "company"): "输入公司 slug 或主页链接，例如 openai",
+    ("linkedin", "people"): "输入人才关键词，例如 AI founder",
+    ("linkedin", "companies"): "输入公司关键词，例如 robotics",
+    ("bilibili", "related"): "输入 BV 号或视频链接，例如 BV1ypkyzWEus",
+    ("bilibili", "tags"): "输入 BV 号或视频链接，例如 BV1ypkyzWEus",
+    ("bilibili", "search_users"): "输入 UP 主关键词，例如 影视飓风",
+    ("douyin", "search_users"): "输入达人关键词，例如 数码",
+    ("douyin", "hashtag"): "输入话题（不含 #），例如 效率工具",
+    ("douyin", "comments"): "输入抖音视频链接",
+    ("xhs", "search_users"): "输入博主关键词，例如 桌面好物",
+    ("xhs", "comments"): "输入小红书笔记完整链接",
+    ("xhs", "hashtag"): "输入话题（不含 #），例如 效率",
+    ("xhs", "board"): "输入小红书博主主页链接",
+    ("amazon", "reviews"): "输入 10 位 ASIN 或商品链接，例如 B09B8V1LZ3",
+    ("amazon", "bestsellers"): "可选：分类 slug，例如 electronics（留空看总榜）",
+    ("amazon", "new_releases"): "可选：分类 slug，例如 electronics（留空看总榜）",
+    ("reddit", "new"): "Subreddit 名称（可留空看全站），例如 LocalLLaMA",
+    ("reddit", "top"): "Subreddit 名称（可留空看全站），例如 LocalLLaMA",
+    ("reddit", "post"): "输入帖子完整链接",
+    ("reddit", "user"): "输入 Reddit 用户名，例如 spez",
+    ("github", "issues"): "输入 owner/repo，例如 microsoft/vscode",
+    ("github", "releases"): "输入 owner/repo，例如 microsoft/vscode",
+    ("github", "contributors"): "输入 owner/repo，例如 microsoft/vscode",
+    ("github", "user"): "输入 GitHub 用户名，例如 torvalds",
+    ("hn", "item"): "输入 HN 帖子 ID 或链接，例如 8863",
+})
+
+SITE_CLI_ENDPOINT_META.update({
+    ("youtube", "video"): ("post", "视频详情", "标题、频道、订阅数、播放与简介", "none", ["title", "author", "stats", "desc"]),
+    ("youtube", "shorts"): ("media", "频道 Shorts", "频道下的 Shorts 短视频列表", "none", ["title", "views", "url"]),
+    ("youtube", "search_channels"): ("search", "频道搜索", "按关键词发现频道与订阅规模", "none", ["name", "subscribers", "url"]),
+    ("youtube", "playlist"): ("post", "播放列表内容", "播放列表中的视频清单", "none", ["title", "author", "url"]),
+    ("youtube", "live"): ("media", "直播与回放", "频道历史直播与回放列表", "none", ["title", "views", "url"]),
+    ("x", "trending"): ("trending", "趋势话题", "X 当前趋势话题与热度", "required", ["topic", "posts", "url"]),
+    ("x", "search_users"): ("search", "用户搜索", "按关键词发现账号与粉丝规模", "required", ["name", "handle", "bio"]),
+    ("x", "media"): ("media", "用户媒体墙", "账号发布的图片/视频推文", "required", ["text", "url"]),
+    ("x", "hashtag"): ("hashtag", "话题推文", "某话题下的最新推文", "required", ["author", "text", "url"]),
+    ("tiktok", "search_users"): ("search", "达人搜索", "按关键词发现 TikTok 达人", "recommended", ["name", "followers", "url"]),
+    ("tiktok", "hashtag"): ("hashtag", "话题视频", "某话题下的热门视频", "none", ["title", "author", "url"]),
+    ("tiktok", "music"): ("media", "音乐作品", "使用某首音乐的视频列表", "none", ["title", "author", "url"]),
+    ("tiktok", "comments"): ("comment", "视频评论", "视频下的热门评论", "recommended", ["author", "text", "likes"]),
+    ("tiktok", "explore"): ("discover", "探索页", "TikTok 探索页内容", "none", ["title", "author", "url"]),
+    ("instagram", "reels"): ("media", "账号 Reels", "账号发布的 Reels 短片", "recommended", ["title", "url"]),
+    ("instagram", "explore"): ("discover", "探索页", "Instagram 探索页推荐", "required", ["title", "url"]),
+    ("instagram", "tagged"): ("media", "被标记内容", "其他人标记该账号的帖子", "recommended", ["title", "url"]),
+    ("linkedin", "company"): ("user_info", "公司主页", "公司简介、行业与员工规模", "recommended", ["name", "headline", "followers"]),
+    ("linkedin", "people"): ("search", "人才搜索", "按关键词搜索职场人物", "required", ["name", "headline", "url"]),
+    ("linkedin", "companies"): ("search", "公司搜索", "按关键词搜索公司", "required", ["name", "url"]),
+    ("bilibili", "ranking"): ("trending", "全站排行榜", "B 站全站综合排行榜与综合得分", "none", ["title", "author", "views", "score"]),
+    ("bilibili", "related"): ("post", "相关推荐视频", "某视频的相关推荐列表", "none", ["title", "author", "views", "url"]),
+    ("bilibili", "tags"): ("hashtag", "视频标签", "视频的话题标签与使用量", "none", ["tag", "use_count", "url"]),
+    ("bilibili", "weekly"): ("trending", "每周必看", "B 站每周必看精选", "none", ["title", "author", "achievement"]),
+    ("bilibili", "search_users"): ("search", "UP 主搜索", "按关键词发现 UP 主", "none", ["name", "followers", "url"]),
+    ("douyin", "search_users"): ("search", "达人搜索", "按关键词发现抖音达人", "recommended", ["name", "followers", "url"]),
+    ("douyin", "hashtag"): ("hashtag", "话题视频", "某话题下的视频", "recommended", ["title", "author", "url"]),
+    ("douyin", "comments"): ("comment", "视频评论", "视频下的热门评论", "recommended", ["author", "text", "likes"]),
+    ("douyin", "discover"): ("discover", "发现页", "抖音发现页推荐内容", "none", ["title", "url"]),
+    ("xhs", "search_users"): ("search", "博主搜索", "按关键词发现小红书博主", "required", ["name", "followers", "url"]),
+    ("xhs", "comments"): ("comment", "笔记评论", "笔记下的热门评论", "required", ["author", "text", "likes"]),
+    ("xhs", "hashtag"): ("hashtag", "话题笔记", "某话题下的笔记", "required", ["title", "author", "url"]),
+    ("xhs", "board"): ("media", "博主笔记墙", "博主的全部笔记列表", "required", ["title", "likes", "url"]),
+    ("amazon", "reviews"): ("comment", "商品评论", "商品的买家评论、评分与时间", "recommended", ["author", "rating", "text", "date"]),
+    ("amazon", "bestsellers"): ("trending", "畅销榜", "分类畅销商品排名", "none", ["rank", "title", "price", "url"]),
+    ("amazon", "new_releases"): ("trending", "新品榜", "分类新品热销排名", "none", ["rank", "title", "price", "url"]),
+    ("amazon", "deals"): ("shop", "今日特惠", "Amazon 当日促销商品", "none", ["title", "price", "url"]),
+    ("reddit", "new"): ("trending", "最新帖子", "Subreddit 或全站最新帖子", "recommended", ["title", "subreddit", "url"]),
+    ("reddit", "top"): ("trending", "本周最热", "Subreddit 或全站本周高赞帖子", "recommended", ["title", "points", "url"]),
+    ("reddit", "post"): ("post", "帖子详情", "帖子正文与评论", "recommended", ["title", "text", "comments"]),
+    ("reddit", "user"): ("user_info", "用户主页", "用户发帖与评论记录", "recommended", ["title", "subreddit", "url"]),
+    ("github", "issues"): ("post", "Issue 列表", "仓库当前打开的 Issue", "none", ["number", "title", "author", "comments"]),
+    ("github", "releases"): ("post", "版本发布", "仓库的 Release 历史", "none", ["tag", "title", "published_at"]),
+    ("github", "contributors"): ("user_info", "贡献者排行", "仓库贡献者与提交次数", "none", ["login", "contributions", "url"]),
+    ("github", "user"): ("user_info", "用户与仓库", "用户资料、关注者与最近仓库", "none", ["name", "followers", "public_repos", "items"]),
+    ("hn", "new"): ("trending", "最新提交", "Hacker News 最新提交的故事", "none", ["title", "author", "points", "url"]),
+    ("hn", "ask"): ("trending", "Ask HN", "社区提问帖子", "none", ["title", "author", "comments", "url"]),
+    ("hn", "show"): ("trending", "Show HN", "社区项目展示帖子", "none", ["title", "author", "points", "url"]),
+    ("hn", "item"): ("comment", "帖子与评论", "单帖标题与顶层评论", "none", ["title", "author", "items"]),
+})
+
+SITE_CLI_ACTION_LABELS.update({
+    "replies": "回复记录", "reposts": "转发记录", "recent": "最新搜索", "page": "主页与动态",
+    "search_pages": "主页搜索", "search_groups": "小组搜索", "marketplace": "商品市场",
+})
+
+_E = SITE_CLI_PLACEHOLDERS  # noqa: N816
+_E.update({
+    ("threads", "profile"): "输入 Threads 用户名，例如 @zuck",
+    ("threads", "replies"): "输入 Threads 用户名，例如 @zuck",
+    ("threads", "reposts"): "输入 Threads 用户名，例如 @zuck",
+    ("threads", "post"): "输入 Threads 帖子完整链接",
+    ("threads", "search"): "输入搜索词，例如 AI agent",
+    ("threads", "recent"): "输入搜索词，按时间排序，例如 AI agent",
+    ("threads", "search_users"): "输入用户关键词，例如 founder",
+    ("facebook", "page"): "输入主页用户名或链接，例如 nasa",
+    ("facebook", "videos"): "输入主页用户名或链接，例如 nasa",
+    ("facebook", "reels"): "输入主页用户名或链接，例如 nasa",
+    ("facebook", "post"): "输入 Facebook 帖子完整链接",
+    ("facebook", "search"): "输入搜索词，例如 ai tools",
+    ("facebook", "search_pages"): "输入主页关键词，例如 skincare",
+    ("facebook", "search_groups"): "输入小组关键词，例如 dropshipping",
+    ("facebook", "marketplace"): "输入商品关键词，例如 iphone 15",
+})
+
+SITE_CLI_ENDPOINT_META.update({
+    ("threads", "profile"): ("user_info", "用户主页与帖子", "粉丝、简介与最新帖子", "none", ["name", "followers", "bio", "items"]),
+    ("threads", "replies"): ("user_info", "用户回复", "用户发表的回复列表", "recommended", ["author", "text", "url"]),
+    ("threads", "reposts"): ("user_info", "用户转发", "用户转发的帖子", "recommended", ["author", "text", "url"]),
+    ("threads", "post"): ("post", "帖子详情与回复", "单帖正文及回复", "none", ["author", "text", "url"]),
+    ("threads", "search"): ("search", "热门搜索", "按关键词返回热门帖子", "recommended", ["author", "text", "url"]),
+    ("threads", "recent"): ("search", "最新搜索", "按关键词返回最新帖子", "recommended", ["author", "text", "time", "url"]),
+    ("threads", "search_users"): ("search", "用户搜索", "按关键词发现账号", "recommended", ["author", "text", "url"]),
+    ("facebook", "page"): ("user_info", "主页与动态", "公共主页简介与最新动态", "recommended", ["name", "bio", "items"]),
+    ("facebook", "videos"): ("media", "主页视频", "主页发布的视频列表", "recommended", ["text", "url"]),
+    ("facebook", "reels"): ("media", "主页 Reels", "主页发布的 Reels 短片", "recommended", ["text", "url"]),
+    ("facebook", "post"): ("post", "帖子详情", "单帖正文与互动", "recommended", ["text", "url"]),
+    ("facebook", "search"): ("search", "公共帖子搜索", "按关键词搜索公开帖子", "required", ["text", "url"]),
+    ("facebook", "search_pages"): ("search", "主页搜索", "按关键词发现公共主页", "required", ["text", "url"]),
+    ("facebook", "search_groups"): ("search", "小组搜索", "按关键词发现公开小组", "required", ["text", "url"]),
+    ("facebook", "marketplace"): ("shop", "商品市场搜索", "Marketplace 商品、价格与地点", "required", ["text", "url"]),
+})
+
 # 内置 Tier 1 公共接口直连（无需浏览器渲染）的接口
 SITE_CLI_FAST_API: set[tuple[str, str]] = {
+    ("hn", "new"), ("hn", "ask"), ("hn", "show"), ("hn", "item"),
+    ("bilibili", "ranking"), ("bilibili", "weekly"), ("bilibili", "related"), ("bilibili", "tags"),
+    ("github", "issues"), ("github", "releases"), ("github", "contributors"), ("github", "user"),
     ("hn", "top"), ("hn", "search"),
     ("bilibili", "hot"), ("bilibili", "user"), ("bilibili", "video"),
     ("github", "search"), ("github", "repo"),
@@ -1757,11 +1911,15 @@ SITE_CLI_BENCHMARK_MS: dict[tuple[str, str], int] = {
     ("github", "trending"): 2903, ("youtube", "channel"): 8131, ("amazon", "search"): 1401,
 }
 
-_NO_QUERY_ACTIONS = {"trending", "top", "hot", "home", "feed", "explore"}
+_NO_QUERY_ACTIONS = {
+    "trending", "top", "hot", "home", "feed", "explore", "ranking", "weekly", "new", "ask", "show",
+    "discover", "bestsellers", "new_releases", "deals",
+}
+_OPTIONAL_QUERY = {("reddit", "hot"), ("reddit", "new"), ("reddit", "top"), ("amazon", "bestsellers"), ("amazon", "new_releases")}
 
 
 def _action_requires_query(platform: str, action: str) -> bool:
-    return action not in _NO_QUERY_ACTIONS
+    return action not in _NO_QUERY_ACTIONS and (platform, action) not in _OPTIONAL_QUERY
 
 
 def build_equivalent_cli_command(
@@ -1996,7 +2154,7 @@ def get_site_cli_directory() -> dict[str, Any]:
                     "benchmark_ms": SITE_CLI_BENCHMARK_MS.get((p, act)),
                     "endpoint": f"/site/{p}/{act}",
                     "requires_query": needs_q,
-                    "accepts_query": needs_q or (p, act) == ("reddit", "hot"),
+                    "accepts_query": needs_q or (p, act) in _OPTIONAL_QUERY,
                     "placeholder": SITE_CLI_PLACEHOLDERS.get(
                         (p, act),
                         "无需参数，直接运行" if not needs_q else "输入关键词、账号 @handle 或目标链接",
