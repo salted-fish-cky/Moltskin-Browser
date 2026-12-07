@@ -10,7 +10,10 @@ from chromium import run_native_acceptance as rna
 def test_patch_series_hash_covers_all_committed_patches():
     digest, items = rna.compute_patch_series_hashes()
     assert len(digest) == 64
-    assert len(items) == 10
+    # 覆盖 patches/ 下所有补丁，包含 fork 的 0100+ 命名空间。
+    committed = sorted(p.name for p in rna.PATCHES_DIR.glob("*.patch") if p.is_file())
+    assert [it["name"] for it in items] == committed
+    assert len(items) >= 10
     assert all(len(it["sha256"]) == 64 for it in items)
     # Deterministic across repeated calls
     digest2, _ = rna.compute_patch_series_hashes()

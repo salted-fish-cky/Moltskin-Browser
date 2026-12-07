@@ -186,7 +186,10 @@ def test_chromium_patch_orthogonality_and_geolocation_ownership():
 
     patch_dir = Path(__file__).resolve().parents[1] / "chromium" / "patches"
     patches = sorted(patch_dir.glob("*.patch"))
-    assert len(patches) == 10
+    # 0001..0010 固定为上游基线；0100+ 是 fork 定制补丁（见 docs/custom/README.md），
+    # 仍参与下面的文件独占检查。
+    upstream = [p for p in patches if int(p.name[:4]) < 100]
+    assert len(upstream) == 10
 
     file_owners: dict[str, str] = {}
     for p in patches:

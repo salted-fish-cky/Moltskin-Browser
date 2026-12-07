@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moltskin Fork <fork@moltskin.local>
+Date: Sun, 7 Dec 2026 12:00:00 +0800
+Subject: [PATCH] Fork-only switch namespace placeholder (not wired into build)
+
+Reserves the 0100+ patch namespace for fork customizations. The header is
+deliberately not referenced by BUILD.gn, so this patch changes neither the
+compiled binary nor the upstream capability probe. Wiring steps and the
+upstream-sync rules live in docs/custom/README.md.
+---
+diff --git a/content/public/common/moltskin_fork_switches.h b/content/public/common/moltskin_fork_switches.h
+new file mode 100644
+index 0000000..df582a3
+--- /dev/null
++++ b/content/public/common/moltskin_fork_switches.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Moltskin fork switch namespace - patch 0100 placeholder.
++//
++// This header is intentionally NOT referenced by
++// //content/public/common/BUILD.gn: it reserves the fork's own switch
++// namespace without changing the compiled binary. To wire a real fork switch:
++//   1. declare the switch here;
++//   2. add this header to content/public/common/BUILD.gn;
++//   3. propagate it in
++//      RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer;
++//   4. read it in the blink renderer code that needs it;
++//   5. if the product layer must detect it, report it from
++//      --moltskin-capabilities and check it under moltskin/custom/.
++//
++// Never edit upstream patches 0001-0010 for fork-only switches: every such
++// edit turns the next upstream rebase into a manual conflict.
++
++#ifndef CONTENT_PUBLIC_COMMON_MOLTSKIN_FORK_SWITCHES_H_
++#define CONTENT_PUBLIC_COMMON_MOLTSKIN_FORK_SWITCHES_H_
++
++namespace content::switches {
++
++// Reserved placeholder. Replace with real fork switches and keep this one
++// until the first fork release no longer needs it.
++inline constexpr char kMoltskinForkSkeleton[] = "moltskin-fork-skeleton";
++
++}  // namespace content::switches
++
++#endif  // CONTENT_PUBLIC_COMMON_MOLTSKIN_FORK_SWITCHES_H_

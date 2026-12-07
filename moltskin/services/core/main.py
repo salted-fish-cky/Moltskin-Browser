@@ -1945,3 +1945,12 @@ from ..routers import ALL_ROUTERS as _MOLTSKIN_DOMAIN_ROUTERS
 
 for _domain_router in _MOLTSKIN_DOMAIN_ROUTERS:
     app.include_router(_domain_router)
+
+
+# ---------------------------------------------------------------------------
+# Fork 定制扩展入口（定制代码全部位于 moltskin/custom/，此处只保留挂载点）
+# ---------------------------------------------------------------------------
+
+from moltskin.custom import register as _register_custom_extensions
+
+_register_custom_extensions(app)

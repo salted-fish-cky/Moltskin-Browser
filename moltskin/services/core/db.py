@@ -615,6 +615,10 @@ def init_db() -> None:
     with session() as conn:
         conn.executescript(SCHEMA)
         _migrate(conn)
+        # Fork 定制区独立迁移：只建自己的表，不改上游 schema。
+        from moltskin.custom.db import migrate as _migrate_custom
+
+        _migrate_custom(conn)
         clear_legacy_starter_totp(conn)
         from .secret_store import encrypt, is_encrypted
         for row in conn.execute(
