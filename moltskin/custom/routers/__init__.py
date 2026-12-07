@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from .assets import router as assets_router
 from .health import router as health_router
+from .qfd import router as qfd_router
 
-ALL_ROUTERS = (health_router, assets_router)
+ALL_ROUTERS = (health_router, assets_router, qfd_router)
 
-__all__ = ["ALL_ROUTERS", "assets_router", "health_router"]
+__all__ = ["ALL_ROUTERS", "assets_router", "health_router", "qfd_router"]
