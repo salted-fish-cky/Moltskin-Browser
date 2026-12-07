@@ -569,6 +569,93 @@ def test_multi_social_platform_selection_and_agent_filter(data_dir):
         assert any(p["id"] == created["id"] for p in x_hits)
 
 
+def test_custom_platform_from_homepage_url(data_dir):
+    from moltskin.services.core import vault as secret_vault
+
+    assert social_accounts.normalize_custom_platforms(
+        [{"key": "custom_dy02", "url": "https://www.douyin.com/"}]
+    )[0]["label"] == "douyin.com"
+
+    with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        created = (
+            client.post(
+                "/api/v1/profiles",
+                json={
+                    "name": "抖音 + 快手运营号",
+                    "social_platforms": ["custom_dy000001", "custom_ks000001"],
+                    "social_custom_platforms": [
+                        {"key": "custom_dy000001", "label": "抖音", "url": "https://www.douyin.com/"},
+                        {"key": "custom_ks000001", "label": "快手", "url": "https://www.kuaishou.com/"},
+                    ],
+                    "platform_credentials": [
+                        {"platform": "custom_dy000001", "username": "douyin_user", "password": "dy-pass-123"},
+                        {"platform": "custom_ks000001", "username": "kuaishou_user", "password": "ks-pass-123"},
+                    ],
+                },
+            )
+            .raise_for_status()
+            .json()["data"]
+        )
+        assert created["social_platform"] == "custom_dy000001,custom_ks000001"
+        assert [p["key"] for p in created["social_custom_platforms"]] == ["custom_dy000001", "custom_ks000001"]
+        assert created["platform_accounts"]["custom_dy000001"]["has_password"] is True
+        assert created["platform_accounts"]["custom_ks000001"]["username"] == "kuaishou_user"
+        assert created["has_account_password"] is True
+        assert created["missing_password_platforms"] == []
+
+        # 自定义平台按首页域名匹配（含子域名），并可与内置平台共存
+        assert social_accounts.match_platform_for_url(
+            "https://www.douyin.com/hot", created["social_custom_platforms"]
+        ) == "custom_dy000001"
+        assert social_accounts.match_platform_for_url(
+            "https://live.douyin.com/123", created["social_custom_platforms"]
+        ) == "custom_dy000001"
+        assert social_accounts.match_platform_for_url(
+            "https://www.kuaishou.com/", created["social_custom_platforms"]
+        ) == "custom_ks000001"
+        assert social_accounts.match_platform_for_url("https://x.com/home", created["social_custom_platforms"]) == "x"
+
+        # 保险箱凭证带出平台名称与首页地址，供列表与筛选展示
+        items = secret_vault.list_items(profile_id=created["id"])
+        douyin_item = next(item for item in items if item["platform"] == "custom_dy000001")
+        assert douyin_item["platform_label"] == "抖音"
+        assert douyin_item["site_url"] == "https://www.douyin.com/"
+
+        updated = (
+            client.patch(
+                f"/api/v1/profiles/{created['id']}",
+                json={
+                    "social_custom_platforms": [
+                        {"key": "custom_dy000001", "label": "抖音创作者", "url": "https://creator.douyin.com/"},
+                        {"key": "custom_ks000001", "label": "快手", "url": "https://www.kuaishou.com/"},
+                    ],
+                },
+            )
+            .raise_for_status()
+            .json()["data"]
+        )
+        assert updated["social_custom_platforms"][0]["label"] == "抖音创作者"
+        assert social_accounts.match_platform_for_url(
+            "https://creator.douyin.com/", updated["social_custom_platforms"]
+        ) == "custom_dy000001"
+
+        bad_url = client.post(
+            "/api/v1/profiles",
+            json={
+                "name": "自定义平台坏链接",
+                "social_platforms": ["custom_bad00001"],
+                "social_custom_platforms": [{"key": "custom_bad00001", "url": "javascript:alert(1)"}],
+            },
+        )
+        assert bad_url.status_code == 422
+
+        dangling = client.post(
+            "/api/v1/profiles",
+            json={"name": "自定义平台缺定义", "social_platforms": ["custom_none0001"]},
+        )
+        assert dangling.status_code == 422
+
+
 def test_multi_platform_independent_credentials_and_domain_routing(data_dir):
     from moltskin.services.core import vault as secret_vault
 

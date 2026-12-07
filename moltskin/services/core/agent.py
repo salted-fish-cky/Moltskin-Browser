@@ -2674,7 +2674,7 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
         with db.session() as conn:
             row = conn.execute(
-                "SELECT social_platform, startup_urls, account_username, account_password, totp_secret FROM profiles WHERE id=?",
+                "SELECT social_platform, social_custom_platforms, startup_urls, account_username, account_password, totp_secret FROM profiles WHERE id=?",
                 (pid,),
             ).fetchone()
             pc_rows = conn.execute(
@@ -2688,6 +2688,7 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not (username or password or totp_sec):
             raise AgentError("该窗口尚未在「社媒与账号」中保存用户名、密码或 2FA 密钥")
         allowed_platforms = list(social_accounts.parse_platforms(row["social_platform"]))
+        custom_plats = social_accounts.normalize_custom_platforms(json.loads(row["social_custom_platforms"] or "[]"))
         for pcr in pc_rows:
             if pcr["platform"] and pcr["platform"] not in allowed_platforms:
                 allowed_platforms.append(pcr["platform"])
@@ -2699,6 +2700,10 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
                     allowed_hosts.append(h)
         except Exception:
             pass
+        for item in custom_plats:
+            h = (urlparse(item["url"]).hostname or "").lower()
+            if h and h not in allowed_hosts:
+                allowed_hosts.append(h)
         if not allowed_platforms and not allowed_hosts:
             raise AgentError("安全拦截：该窗口未绑定任何目标平台或启动域名，无法自动校验目标登录页，请先绑定平台或手动登录。")
         try:
@@ -2711,6 +2716,7 @@ def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
                 speed=1.15,
                 allowed_platforms=allowed_platforms,
                 allowed_hosts=allowed_hosts,
+                custom_platforms=custom_plats,
                 enforce_domain=True,
             )
         except ValueError as exc:

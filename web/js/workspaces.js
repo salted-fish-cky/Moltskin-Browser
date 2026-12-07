@@ -217,7 +217,7 @@
   function resolveMemRowBrand(profileId, winName) {
     const prof = (state.profiles || []).find((p) => p.id === profileId);
     const plats = prof ? parseProfilePlatforms(prof) : [];
-    if (plats.length && SOCIAL_META[plats[0]]) return SOCIAL_META[plats[0]];
+    if (plats.length && socialMeta(plats[0], prof)) return socialMeta(plats[0], prof);
     const low = String(winName || "").toLowerCase();
     for (const [k, meta] of Object.entries(SOCIAL_META)) {
       if (k === "custom") continue;

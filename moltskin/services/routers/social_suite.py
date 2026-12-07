@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -186,7 +187,8 @@ def get_profile_credentials(profile_id: str):
 def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = None):
     from ..core import main as _main
 
-    _main.get_profile_row(profile_id)
+    row = _main.get_profile_row(profile_id)
+    custom_plats = social_accounts.normalize_custom_platforms(json.loads(row["social_custom_platforms"] or "[]"))
     directory = _running_chromium_dir(profile_id)
     body = payload or {}
     (username, password, totp_secret), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
@@ -195,7 +197,7 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
         try:
             with cdp.CDPBrowserSession(str(directory), timeout=3.0) as session:
                 _, active_t = session.attach_page(str(body.get("target_id") or ""))
-                req_plat = social_accounts.match_platform_for_url(str(active_t.get("url") or ""))
+                req_plat = social_accounts.match_platform_for_url(str(active_t.get("url") or ""), custom_plats)
         except Exception:  # noqa: BLE001
             req_plat = ""
     if req_plat and req_plat in plat_map:
@@ -211,6 +213,7 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
             target_id=str(body.get("target_id") or ""),
             submit=bool(body.get("submit", False)),
             speed=float(body.get("speed") or 1.15),
+            custom_platforms=custom_plats,
         )
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)

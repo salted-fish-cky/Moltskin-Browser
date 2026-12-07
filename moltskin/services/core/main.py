@@ -118,6 +118,7 @@ class ProfileCreate(ChromiumWindowSettings):
     block_images: bool = False
     social_platform: str = Field(default="", max_length=160)
     social_platforms: list[str] | None = None
+    social_custom_platforms: list[dict[str, Any]] | None = None
     account_username: str = Field(default="", max_length=160)
     account_password: str = Field(default="", max_length=512)
     totp_secret: str = Field(default="", max_length=512)
@@ -140,6 +141,7 @@ class ProfileUpdate(ChromiumWindowSettings):
     block_images: bool = False
     social_platform: str | None = Field(default=None, max_length=160)
     social_platforms: list[str] | None = None
+    social_custom_platforms: list[dict[str, Any]] | None = None
     account_username: str | None = Field(default=None, max_length=160)
     account_password: str | None = Field(default=None, max_length=512)
     totp_secret: str | None = Field(default=None, max_length=512)
@@ -317,6 +319,13 @@ def chromium_fingerprint_preview(row: sqlite3.Row | dict[str, Any]) -> dict[str,
     return _preview_from_fields(dict(row))
 
 
+def _row_custom_platforms(row: sqlite3.Row | dict[str, Any]) -> list[dict[str, str]]:
+    keys = row.keys() if hasattr(row, "keys") else row
+    if "social_custom_platforms" not in keys:
+        return []
+    return social_accounts.normalize_custom_platforms(json.loads(row["social_custom_platforms"] or "[]"))
+
+
 def serialize_profile(row: sqlite3.Row) -> dict[str, Any]:
     raw_sp = row["social_platform"] if "social_platform" in row.keys() else ""
     plats = social_accounts.parse_platforms(raw_sp)
@@ -364,6 +373,7 @@ def serialize_profile(row: sqlite3.Row) -> dict[str, Any]:
         "block_images": bool(row["block_images"]),
         "social_platform": raw_sp,
         "social_platforms": plats,
+        "social_custom_platforms": _row_custom_platforms(row),
         "account_username": row["account_username"] if "account_username" in row.keys() else "",
         "has_account_password": has_all_pw,
         "has_totp": has_any_totp,
@@ -1192,7 +1202,10 @@ def create_profile(payload: NewProfile):
                 })
             try:
                 raw_sp = effective.social_platforms if effective.social_platforms is not None else effective.social_platform
-                norm_plat = social_accounts.normalize_platform(raw_sp)
+                plat_list = social_accounts.parse_platforms(raw_sp)
+                norm_plat = ",".join(plat_list)
+                custom_plats = social_accounts.normalize_custom_platforms(effective.social_custom_platforms)
+                social_accounts.bind_custom_platforms(plat_list, custom_plats)
                 clean_totp = ""
                 if effective.totp_secret and effective.totp_secret.strip():
                     social_accounts.parse_totp_input(effective.totp_secret)
@@ -1234,12 +1247,12 @@ def create_profile(payload: NewProfile):
                     "engine, chromium_version, local_fonts, media_capture, geolocation, "
                     "geolocation_latitude, geolocation_longitude, geolocation_accuracy, webrtc_policy, "
                     "startup_page, startup_urls, block_images, "
-                    "social_platform, account_username, account_password, totp_secret, "
+                    "social_platform, social_custom_platforms, account_username, account_password, totp_secret, "
                     "chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                     "chromium_hardware_concurrency, chromium_device_memory, "
                     "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
                     "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (profile_id, effective.name.strip(), effective.group_id or None, effective.proxy_id or None,
                      json.dumps(effective.tags, ensure_ascii=False), effective.remark,
                      "native",
@@ -1247,7 +1260,7 @@ def create_profile(payload: NewProfile):
                      ts, ts, "chromium", effective.chromium_version, effective.local_fonts, effective.media_capture, effective.geolocation,
                      effective.geolocation_latitude, effective.geolocation_longitude, float(effective.geolocation_accuracy or 0), effective_webrtc,
                      effective.startup_page, json.dumps(effective.startup_urls, ensure_ascii=False), int(effective.block_images),
-                     norm_plat, (effective.account_username or "").strip(), enc_acc_pwd, clean_totp,
+                     norm_plat, json.dumps(custom_plats, ensure_ascii=False), (effective.account_username or "").strip(), enc_acc_pwd, clean_totp,
                      effective.chromium_js_heap_mb,
                      int(effective.chromium_mute_audio), effective.chromium_renderer_limit,
                      effective.chromium_hardware_concurrency, effective.chromium_device_memory,
@@ -1264,7 +1277,8 @@ def create_profile(payload: NewProfile):
     if effective.platform_credentials:
         try:
             secret_vault.sync_profile_platform_credentials(
-                profile_id, effective.name.strip(), effective.platform_credentials
+                profile_id, effective.name.strip(), effective.platform_credentials,
+                custom_platforms=custom_plats,
             )
         except (ValueError, social_accounts.TOTPError) as exc:
             raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
@@ -1337,12 +1351,28 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
         else:
             fields["browser_timezone"] = ""
             fields["browser_language"] = ""
-    if ("social_platforms" in provided and provided["social_platforms"] is not None) or (
+    social_provided = ("social_platforms" in provided and provided["social_platforms"] is not None) or (
         "social_platform" in provided and provided["social_platform"] is not None
-    ):
+    )
+    custom_provided = "social_custom_platforms" in provided and provided["social_custom_platforms"] is not None
+    next_custom: list[dict[str, str]] = []
+    if social_provided:
         try:
             raw_sp = provided["social_platforms"] if provided.get("social_platforms") is not None else provided["social_platform"]
             fields["social_platform"] = social_accounts.normalize_platform(raw_sp)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
+    if custom_provided:
+        try:
+            next_custom = social_accounts.normalize_custom_platforms(provided["social_custom_platforms"])
+            fields["social_custom_platforms"] = json.dumps(next_custom, ensure_ascii=False)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
+    if social_provided or custom_provided:
+        try:
+            effective_plats = social_accounts.parse_platforms(fields.get("social_platform", row["social_platform"] or ""))
+            effective_custom = next_custom if custom_provided else _row_custom_platforms(row)
+            social_accounts.bind_custom_platforms(effective_plats, effective_custom)
         except ValueError as exc:
             raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
     if "account_username" in provided and provided["account_username"] is not None:
@@ -1415,7 +1445,8 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
     if has_plat_creds:
         eff_name = str(fields.get("name") or row["name"]).strip()
         secret_vault.sync_profile_platform_credentials(
-            profile_id, eff_name, payload.platform_credentials or []
+            profile_id, eff_name, payload.platform_credentials or [],
+            custom_platforms=next_custom if custom_provided else _row_custom_platforms(row),
         )
     db.log("profile.update", profile_id, {"fields": list(fields) + (["platform_credentials"] if has_plat_creds else [])})
     return {"data": serialize_profile(get_profile_row(profile_id))}

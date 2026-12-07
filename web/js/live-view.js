@@ -659,7 +659,7 @@ function openLiveViewport(profileId) {
       const key = resolveVaultBrandKey(it);
       if (key === "custom" && !it.platform) continue;
       const meta = SOCIAL_META[key] || VAULT_EXTRA_BRANDS[key];
-      const label = meta && key !== "custom" ? meta.label : (it.platform || "其他站点");
+      const label = meta && key !== "custom" ? meta.label : (it.platform_label || it.platform || "其他站点");
       const val = key !== "custom" ? key : String(it.platform).toLowerCase();
       if (!seen.has(val)) seen.set(val, label);
     }
@@ -813,12 +813,31 @@ function openLiveViewport(profileId) {
   if (state.page === "vault") loadVault();
 
   // E-commerce Anti-Association Proxy Conflict Live Warning + Safe Cache Cleanup
+  function platRiskToken(pl, profile = null) {
+    const meta = socialMeta(pl, profile);
+    if (meta?.custom && meta.url) {
+      try {
+        return `host:${new URL(meta.url).hostname.replace(/^www\./i, "")}`;
+      } catch (_) { /* fall through to key */ }
+    }
+    return pl;
+  }
+  function platRiskLabel(token) {
+    if (!token.startsWith("host:")) return socialMeta(token)?.label || token;
+    const host = token.slice(5);
+    const pool = [...customSocialPlatforms, ...(state.profiles || []).flatMap((p) => p.social_custom_platforms || [])];
+    const hit = pool.find((x) => {
+      try { return new URL(x.url).hostname.replace(/^www\./i, "") === host; } catch (_) { return false; }
+    });
+    return hit?.label || host;
+  }
   function updateProxyConflictBanner() {
     const banner = $("fProxyConflictWarn");
     if (!banner) return;
     const proxyId = $("fProxy")?.value || "";
-    const rawPlats = String($("fSocialPlatform")?.value || "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "custom");
-    if (!proxyId || !rawPlats.length) {
+    const rawPlats = String($("fSocialPlatform")?.value || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const myTokens = rawPlats.map((pl) => platRiskToken(pl));
+    if (!proxyId || !myTokens.length) {
       banner.hidden = true;
       return;
     }
@@ -833,9 +852,10 @@ function openLiveViewport(profileId) {
       const sameNet = prof.proxy_id === proxyId || (targetIp && (otherProxy?.exit_ip || "").trim() === targetIp);
       if (!sameNet) continue;
       const otherPlats = String(prof.social_platform || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-      const overlap = rawPlats.filter((pl) => otherPlats.includes(pl));
+      const otherTokens = otherPlats.map((pl) => platRiskToken(pl, prof));
+      const overlap = myTokens.filter((token) => otherTokens.includes(token));
       if (overlap.length) {
-        hits.push(`${prof.name}（${overlap.map((pl) => SOCIAL_PLATFORMS[pl]?.label || pl).join("/")}）`);
+        hits.push(`${prof.name}（${[...new Set(overlap)].map((token) => platRiskLabel(token)).join("/")}）`);
       }
     }
     if (!hits.length) {

@@ -833,6 +833,27 @@ svg.brand-ico { width: 12px; height: 12px; fill: currentColor; stroke: none; fle
 }
 .social-opt-ico svg.brand-ico { width: 11px; height: 11px; }
 .social-opt-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-opt-wrap { position: relative; min-width: 0; }
+.social-opt-wrap .social-opt-btn { width: 100%; padding-inline-end: 24px; }
+.social-opt-edit {
+  position: absolute; top: 50%; inset-inline-end: 3px; transform: translateY(-50%);
+  width: 18px; height: 18px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.social-opt-edit:hover { background: rgb(15 23 42 / 8%); color: var(--text); }
+.social-opt-edit svg { width: 11px; height: 11px; }
+:root[data-mode="dark"] .social-opt-edit:hover { background: rgb(255 255 255 / 10%); }
+.social-opt-add { border-style: dashed; color: var(--muted); }
+.social-opt-add:hover { color: var(--text); }
+.social-custom-editor {
+  margin-top: 7px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); display: flex; flex-direction: column; gap: 8px;
+}
+.social-custom-editor[hidden] { display: none !important; }
+.social-custom-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.social-custom-row .input { flex: 1 1 180px; min-width: 0; }
+.social-custom-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.social-custom-actions .hint { flex: 1 1 220px; }
 .agent-avatar-mosaic {
   width: 26px; height: 26px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; flex: none;
 }

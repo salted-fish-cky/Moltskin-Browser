@@ -6,10 +6,11 @@ import base64
 import hashlib
 import hmac
 import re
+import secrets
 import struct
 import time
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse, urlsplit
 
 from . import cdp
 
@@ -258,6 +259,18 @@ SOCIAL_PLATFORMS: dict[str, dict[str, str]] = {
 
 _BASE32_CLEAN_RE = re.compile(r"[\s\-]+")
 
+# 自定义平台：每个环境的私有平台条目，key 稳定、带 custom_ 前缀，避免与内置目录冲突。
+CUSTOM_PLATFORM_KEY_RE = re.compile(r"^custom_[a-z0-9]{4,24}$")
+CUSTOM_PLATFORM_LIMIT = 8
+CUSTOM_PLATFORM_COLORS = (
+    "#0f766e", "#b45309", "#7c3aed", "#0369a1",
+    "#be185d", "#4d7c0f", "#b91c1c", "#4338ca",
+)
+
+
+def is_custom_platform_key(value: str) -> bool:
+    return bool(CUSTOM_PLATFORM_KEY_RE.fullmatch(str(value or "").strip().lower()))
+
 
 class TOTPError(ValueError):
     """Invalid TOTP secret or otpauth URI."""
@@ -313,14 +326,129 @@ PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
 }
 
 
-def match_platform_for_url(url: str) -> str:
-    """Match a tab URL hostname to a canonical platform key (e.g. `x`, `walmart`)."""
+def _validate_custom_platform_url(raw: str) -> str:
+    url = str(raw or "").strip()
+    if (len(url) > 1024 or not url.isascii() or not url.isprintable()
+            or any(ch.isspace() for ch in url) or url.startswith("-")):
+        raise ValueError("自定义平台首页地址仅支持最长 1024 字符的 HTTP/HTTPS 网址。")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("自定义平台首页地址必须以 http:// 或 https:// 开头并包含有效域名。")
+    return url
+
+
+def _custom_platform_label(label: Any, url: str) -> str:
+    clean = " ".join(str(label or "").split())
+    if clean:
+        return clean[:40]
+    host = (urlsplit(url).hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return (host or "自定义平台")[:40]
+
+
+def normalize_custom_platforms(value: Any) -> list[dict[str, str]]:
+    """Validate a profile's custom platforms and return stable `[{key,label,url}]` entries."""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("自定义平台必须是列表。")
+    out: list[dict[str, str]] = []
+    seen_keys: set[str] = set()
+    seen_urls: set[str] = set()
+    for raw in value:
+        if not isinstance(raw, dict):
+            raise ValueError("自定义平台条目格式不正确。")
+        key = str(raw.get("key") or "").strip().lower()
+        if not key:
+            key = f"custom_{secrets.token_hex(4)}"
+        if key in SOCIAL_PLATFORMS or not is_custom_platform_key(key):
+            raise ValueError(f"自定义平台标识无效：{key}")
+        if key in seen_keys:
+            raise ValueError(f"自定义平台标识重复：{key}")
+        url = _validate_custom_platform_url(raw.get("url") or "")
+        if url in seen_urls:
+            raise ValueError(f"自定义平台首页地址重复：{url}")
+        seen_keys.add(key)
+        seen_urls.add(url)
+        out.append({"key": key, "label": _custom_platform_label(raw.get("label"), url), "url": url})
+    if len(out) > CUSTOM_PLATFORM_LIMIT:
+        raise ValueError(f"每个窗口最多添加 {CUSTOM_PLATFORM_LIMIT} 个自定义平台。")
+    return out
+
+
+def bind_custom_platforms(platforms: list[str], custom_platforms: list[dict[str, str]]) -> None:
+    """Reject platform selections whose custom definition is missing from the profile."""
+    defined = {item["key"] for item in custom_platforms}
+    missing = [key for key in platforms if is_custom_platform_key(key) and key not in defined]
+    if missing:
+        raise ValueError(f"自定义平台缺少首页地址：{', '.join(missing)}")
+
+
+def custom_platform_meta(item: dict[str, str]) -> dict[str, Any]:
+    key = item["key"]
+    label = item["label"]
+    color = CUSTOM_PLATFORM_COLORS[sum(ord(ch) for ch in key) % len(CUSTOM_PLATFORM_COLORS)]
+    return {
+        "id": key,
+        "label": label,
+        "short": label[:4],
+        "color": color,
+        "url": item["url"],
+        "home_url": item["url"],
+        "icon": "web",
+        "custom": True,
+    }
+
+
+def platform_meta(key: str, custom_platforms: list[dict[str, str]] | None = None) -> dict[str, Any] | None:
+    """Resolve a built-in or profile-defined custom platform to display metadata."""
+    clean = str(key or "").strip().lower()
+    if not clean:
+        return None
+    meta = SOCIAL_PLATFORMS.get(clean)
+    if meta is not None:
+        return meta
+    for item in custom_platforms or []:
+        if item.get("key") == clean:
+            return custom_platform_meta(item)
+    return None
+
+
+def _custom_platform_host(item: dict[str, str]) -> str:
+    host = (urlsplit(str(item.get("url") or "")).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _match_custom_platform(url: str, custom_platforms: list[dict[str, str]] | None) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return ""
+    best_key = ""
+    best_len = 0
+    # 多个自定义平台共用域名时，优先更具体的主机名（如 live.douyin.com 优于 douyin.com）。
+    for item in custom_platforms or []:
+        dom = _custom_platform_host(item)
+        if not dom:
+            continue
+        if (host == dom or host.endswith(f".{dom}")) and len(dom) > best_len:
+            best_key, best_len = item["key"], len(dom)
+    return best_key
+
+
+def match_platform_for_url(url: str, custom_platforms: list[dict[str, str]] | None = None) -> str:
+    """Match a tab URL hostname to a canonical or custom platform key (e.g. `x`, `custom_ab12cd34`)."""
     raw = (url or "").strip().lower()
     if not raw.startswith(("http://", "https://")):
         return ""
     host = (urlparse(raw).hostname or "").lower()
     if not host:
         return ""
+    custom_key = _match_custom_platform(raw, custom_platforms)
+    if custom_key:
+        return custom_key
     for plat_key, domains in PLATFORM_DOMAINS.items():
         for dom in domains:
             if dom.endswith("."):
@@ -342,7 +470,7 @@ def parse_platforms(value: str | list[str] | tuple[str, ...] | None) -> list[str
         if not clean:
             continue
         clean = _PLATFORM_ALIASES.get(clean, clean)
-        if clean not in SOCIAL_PLATFORMS:
+        if clean not in SOCIAL_PLATFORMS and not is_custom_platform_key(clean):
             raise ValueError(f"不支持的社媒平台标识：{item}")
         if clean not in out:
             out.append(clean)
@@ -534,6 +662,7 @@ def _host_matches_allowlist(
     *,
     allowed_platforms: list[str] | tuple[str, ...] | None = None,
     allowed_hosts: list[str] | tuple[str, ...] | None = None,
+    custom_platforms: list[dict[str, str]] | None = None,
 ) -> tuple[bool, str]:
     """Verify that `url` belongs to one of the bound platforms or explicit allowed hosts."""
     raw = (url or "").strip()
@@ -544,7 +673,7 @@ def _host_matches_allowlist(
     if parsed.scheme == "http" and host not in ("127.0.0.1", "localhost"):
         return False, host
     if allowed_platforms:
-        matched_plat = match_platform_for_url(raw)
+        matched_plat = match_platform_for_url(raw, custom_platforms)
         norm_allowed = {normalize_platform(p) for p in allowed_platforms if p}
         if matched_plat and matched_plat in norm_allowed:
             return True, host
@@ -569,6 +698,7 @@ def autofill_credentials(
     speed: float = 1.15,
     allowed_platforms: list[str] | tuple[str, ...] | None = None,
     allowed_hosts: list[str] | tuple[str, ...] | None = None,
+    custom_platforms: list[dict[str, str]] | None = None,
     enforce_domain: bool = False,
 ) -> dict[str, Any]:
     """Detect visible login / password / 2FA fields in isolated world and human-type them."""
@@ -582,6 +712,7 @@ def autofill_credentials(
             target_url,
             allowed_platforms=allowed_platforms,
             allowed_hosts=allowed_hosts,
+            custom_platforms=custom_platforms,
         )
         if not ok:
             raise ValueError(
@@ -656,6 +787,7 @@ def auto_autofill_open_tabs(
     password: str = "",
     totp_secret: str = "",
     platform_credentials: dict[str, tuple[str, str, str]] | None = None,
+    custom_platforms: list[dict[str, str]] | None = None,
     seen_keys: set[str] | None = None,
 ) -> list[str]:
     """Non-intrusively auto-fill empty login fields across open browser tabs (with per-platform domain routing)."""
@@ -690,7 +822,7 @@ def auto_autofill_open_tabs(
     for tid, detected in candidates:
         cur_url = str(detected.get("url") or "")
         page_key = cur_url.split("?")[0][:160]
-        matched_plat = match_platform_for_url(cur_url)
+        matched_plat = match_platform_for_url(cur_url, custom_platforms)
         if matched_plat == "gmail" and "gmail" not in plat_map:
             for g_alt in ("youtube", "gemini"):
                 if g_alt in plat_map:

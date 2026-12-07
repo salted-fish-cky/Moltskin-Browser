@@ -1748,6 +1748,7 @@ $("confirmProfile").onclick = async () => {
     headless: $("fHeadless").value === "1",
     remark: $("fRemark").value.trim(),
     social_platform: $("fSocialPlatform").value,
+    social_custom_platforms: customSocialPlatforms.map((x) => ({ key: x.key, label: x.label, url: x.url })),
     account_username: primaryDraft.username,
     tags: ($("fTags")?.value || "").split(",").map((x) => x.trim()).filter(Boolean),
   };

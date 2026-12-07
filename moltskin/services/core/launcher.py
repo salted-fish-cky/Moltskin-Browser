@@ -330,8 +330,9 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
         if proc.poll() is None:
             try:
                 (u, p, t), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
+                custom_plats = secret_vault.resolve_profile_custom_platforms(profile_id)
             except Exception:  # noqa: BLE001
-                u, p, t, plat_map = "", "", "", {}
+                u, p, t, plat_map, custom_plats = "", "", "", {}, []
         else:
             break
         if not (u or p or t or plat_map):
@@ -345,6 +346,7 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                 password=p,
                 totp_secret=t,
                 platform_credentials=plat_map,
+                custom_platforms=custom_plats,
                 seen_keys=seen_keys,
             )
             if filled:

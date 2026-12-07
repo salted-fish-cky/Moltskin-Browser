@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -253,6 +254,7 @@ def get_usage_summary(days: int = 7):
                    s.profile_id,
                    COALESCE(p.name, s.profile_id) AS name,
                    COALESCE(p.social_platform, '') AS social_platform,
+                   COALESCE(p.social_custom_platforms, '[]') AS social_custom_platforms,
                    COUNT(*) AS cnt
             FROM sessions s
             LEFT JOIN profiles p ON p.id = s.profile_id
@@ -281,7 +283,9 @@ def get_usage_summary(days: int = 7):
         plats = social_accounts.parse_platforms(raw_plat)
         primary_plat = plats[0] if plats else ""
         plat_key = primary_plat or "other"
-        plat_info = social_accounts.SOCIAL_PLATFORMS.get(primary_plat) if primary_plat else None
+        plat_info = social_accounts.platform_meta(
+            primary_plat, social_accounts.normalize_custom_platforms(json.loads(r["social_custom_platforms"] or "[]"))
+        ) if primary_plat else None
         plat_label = plat_info["label"] if plat_info else (raw_plat.upper() if raw_plat else "未分类")
         ple = plat_map.setdefault(plat_key, {"key": plat_key, "label": plat_label, "total": 0, "values": [0] * n_days})
         ple["values"][idx] += cnt

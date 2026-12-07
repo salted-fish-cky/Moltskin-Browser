@@ -77,7 +77,7 @@ def test_profile_model_and_export_field_sets_match(api):
     assert write_only.isdisjoint(profile)
 
     exported = api.get("/api/v1/export/profiles").raise_for_status().json()["profiles"][0]
-    vault_only = {"social_platform", "social_platforms", "account_username"}
+    vault_only = {"social_platform", "social_platforms", "social_custom_platforms", "account_username"}
     assert (exportable - vault_only) <= set(exported)
     assert (write_only | vault_only).isdisjoint(exported)
 
@@ -114,7 +114,7 @@ def test_profile_migration_adds_current_columns_and_upgrades_checks(api):
                        "chromium_canvas_noise", "chromium_audio_noise",
                        "chromium_hardware_concurrency", "chromium_device_memory",
                        "geolocation_latitude", "geolocation_longitude", "geolocation_accuracy",
-                       "webrtc_policy", "startup_urls"):
+                       "webrtc_policy", "startup_urls", "social_custom_platforms"):
             conn.execute(f"ALTER TABLE profiles DROP COLUMN {column}")
     db.init_db()
     with db.session() as conn:
@@ -124,7 +124,7 @@ def test_profile_migration_adds_current_columns_and_upgrades_checks(api):
             "chromium_canvas_noise", "chromium_audio_noise",
             "chromium_hardware_concurrency", "chromium_device_memory",
             "geolocation_latitude", "geolocation_longitude", "geolocation_accuracy",
-            "webrtc_policy", "startup_urls"} <= columns
+            "webrtc_policy", "startup_urls", "social_custom_platforms"} <= columns
     assert {"latitude", "longitude"} <= proxy_columns
 
     created = api.post("/api/v1/profiles", json={

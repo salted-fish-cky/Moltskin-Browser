@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import string
 import uuid
@@ -47,10 +48,13 @@ def _serialize_row(row, profile_map: dict[str, dict[str, Any]]) -> dict[str, Any
             totp_remaining = 0
     pid = row["profile_id"] or ""
     pinfo = profile_map.get(pid) or {}
+    plat_key = row["platform"] or ""
+    plat_meta = social_accounts.platform_meta(plat_key, pinfo.get("custom_platforms")) if plat_key else None
     return {
         "id": row["id"],
         "title": row["title"],
-        "platform": row["platform"] or "",
+        "platform": plat_key,
+        "platform_label": (plat_meta or {}).get("label") or plat_key,
         "site_url": row["site_url"] or "",
         "username": row["username"] or "",
         "has_password": has_pw,
@@ -67,8 +71,17 @@ def _serialize_row(row, profile_map: dict[str, dict[str, Any]]) -> dict[str, Any
 
 
 def _load_profile_map(conn) -> dict[str, dict[str, Any]]:
-    rows = conn.execute("SELECT id, name, status FROM profiles").fetchall()
-    return {r["id"]: {"name": r["name"], "status": r["status"]} for r in rows}
+    rows = conn.execute("SELECT id, name, status, social_custom_platforms FROM profiles").fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        out[r["id"]] = {
+            "name": r["name"],
+            "status": r["status"],
+            "custom_platforms": social_accounts.normalize_custom_platforms(
+                json.loads(r["social_custom_platforms"] or "[]")
+            ),
+        }
+    return out
 
 
 def list_items(
@@ -312,6 +325,8 @@ def sync_profile_platform_credentials(
     profile_id: str,
     profile_name: str,
     entries: list[dict[str, Any]],
+    *,
+    custom_platforms: list[dict[str, str]] | None = None,
 ) -> None:
     """Upsert per-platform credentials for a multi-platform browser window inside `vault_items`."""
     if not profile_id or not entries:
@@ -356,7 +371,7 @@ def sync_profile_platform_credentials(
                 by_plat[pk] = r
 
         for plat, uname, pw_enc, totp_enc, clear_pw, clear_totp in prepared:
-            meta = social_accounts.SOCIAL_PLATFORMS.get(plat) or {}
+            meta = social_accounts.platform_meta(plat, custom_platforms) or {}
             label = meta.get("label") or plat
             site_url = meta.get("url") or ""
             title = f"{profile_name} · {label}"[:120]
@@ -506,6 +521,17 @@ def resolve_profile_credentials_map(profile_id: str) -> tuple[tuple[str, str, st
                     prev_u, prev_p, prev_t = plat_map.get(pk, ("", "", ""))
                     plat_map[pk] = (vu or prev_u, vp or prev_p, vt or prev_t)
     return default_creds, plat_map
+
+
+def resolve_profile_custom_platforms(profile_id: str) -> list[dict[str, str]]:
+    """Return the profile's custom platform definitions for domain routing."""
+    with db.session() as conn:
+        row = conn.execute(
+            "SELECT social_custom_platforms FROM profiles WHERE id = ?", (profile_id,)
+        ).fetchone()
+    if row is None:
+        return []
+    return social_accounts.normalize_custom_platforms(json.loads(row["social_custom_platforms"] or "[]"))
 
 
 def generate_password(length: int = 18) -> str:

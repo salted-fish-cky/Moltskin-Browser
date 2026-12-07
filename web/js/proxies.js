@@ -186,13 +186,24 @@ function renderProxies() {
     const usedCnt = Number(p.used_by || 0);
     const conflictPlats = (() => {
       const counts = {};
+      const labels = {};
       (state.profiles || []).forEach((prof) => {
         if (prof.proxy_id !== p.id) return;
-        String(prof.social_platform || "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "custom").forEach((pl) => {
-          counts[pl] = (counts[pl] || 0) + 1;
+        String(prof.social_platform || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).forEach((pl) => {
+          const meta = socialMeta(pl, prof);
+          let token = pl;
+          let label = meta?.label || pl;
+          if (meta?.custom && meta.url) {
+            try {
+              token = `host:${new URL(meta.url).hostname.replace(/^www\./i, "")}`;
+              label = meta.label;
+            } catch (_) { /* keep platform key */ }
+          }
+          counts[token] = (counts[token] || 0) + 1;
+          labels[token] = label;
         });
       });
-      return Object.entries(counts).filter(([, c]) => c >= 2).map(([pl]) => (SOCIAL_PLATFORMS[pl]?.label || pl));
+      return Object.entries(counts).filter(([, c]) => c >= 2).map(([token]) => labels[token] || token.replace(/^host:/, ""));
     })();
     const riskBadge = conflictPlats.length
       ? `<span class="proxy-risk-pill" title="同平台多窗口共用此代理：${esc(conflictPlats.join(" / "))}">关联风险</span>`

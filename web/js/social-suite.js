@@ -32,18 +32,61 @@ const SOCIAL_META = {
   custom: { label: "Web", icon: "web", color: "#475569", url: "" },
 };
 
+const CUSTOM_PLATFORM_LIMIT = 8;
+const CUSTOM_PLATFORM_COLORS = ["#0f766e", "#b45309", "#7c3aed", "#0369a1", "#be185d", "#4d7c0f", "#b91c1c", "#4338ca"];
+
+// 当前编辑窗口的自定义平台定义；列表徽章一律按各自 profile 的 social_custom_platforms 解析。
+let customSocialPlatforms = [];
+let editingCustomPlatformKey = "";
+
+function customPlatformLabelFromUrl(url) {
+  try {
+    return (new URL(url).hostname || "").replace(/^www\./i, "") || "自定义平台";
+  } catch (_) {
+    return "自定义平台";
+  }
+}
+
+function normalizeCustomPlatformEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const key = String(raw.key || "").trim().toLowerCase();
+  const url = String(raw.url || "").trim();
+  if (!/^custom_[a-z0-9]{4,24}$/.test(key) || !url) return null;
+  const label = (String(raw.label || "").trim() || customPlatformLabelFromUrl(url)).slice(0, 40);
+  return { key, label, url };
+}
+
+function customPlatformMeta(item) {
+  const color = CUSTOM_PLATFORM_COLORS[[...item.key].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % CUSTOM_PLATFORM_COLORS.length];
+  return { label: item.label, icon: "web", color, url: item.url, custom: true };
+}
+
+function socialMeta(key, profile = null) {
+  if (!key) return null;
+  const defs = Array.isArray(profile?.social_custom_platforms) ? profile.social_custom_platforms : customSocialPlatforms;
+  const item = defs.find((entry) => entry && entry.key === key);
+  if (item) return customPlatformMeta(item);
+  return SOCIAL_META[key] || null;
+}
+
+function newCustomPlatformKey() {
+  const bytes = new Uint8Array(4);
+  (window.crypto || window.msCrypto).getRandomValues(bytes);
+  return "custom_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function brandIcon(key, cls = "") {
   return key ? `<svg class="brand-ico ${cls}" aria-hidden="true"><use href="#b-${key}"/></svg>` : icon("globe");
 }
 
 function parseProfilePlatforms(p) {
   if (Array.isArray(p?.social_platforms) && p.social_platforms.length) {
-    return p.social_platforms.map((x) => String(x || "").trim().toLowerCase()).filter((x) => SOCIAL_META[x]);
+    return p.social_platforms.map((x) => String(x || "").trim().toLowerCase()).filter((x) => socialMeta(x, p));
   }
   return String(p?.social_platform || "")
     .split(",")
     .map((x) => x.trim().toLowerCase())
-    .filter((x) => SOCIAL_META[x]);
+    .filter((x) => socialMeta(x, p));
 }
 
 const AGENT_CTRL_META = {
@@ -113,7 +156,7 @@ function socialRowBadges(p) {
     const maxLen = plats.length === 1 ? 16 : 13;
     const shown = plats.slice(0, 4);
     const pills = shown.map((k, idx) => {
-      const m = SOCIAL_META[k];
+      const m = socialMeta(k, p);
       const pInfo = p.platform_accounts?.[k] || {};
       const rawUser = pInfo.username || (idx === 0 ? (p.account_username || "") : "");
       const text = rawUser ? rawUser.slice(0, maxLen) : m.label;
@@ -121,7 +164,7 @@ function socialRowBadges(p) {
       return `<button type="button" class="social-pill" style="background:${m.color}" data-action="edit-credentials" data-id="${p.id}" data-cred-plat="${esc(k)}" title="${esc(tip)}">${brandIcon(m.icon)}<span>${esc(text)}</span></button>`;
     }).join("");
     const extra = plats.length > 4
-      ? `<span class="social-acct-chip" title="${esc(plats.slice(4).map((k) => SOCIAL_META[k]?.label || k).join(" / "))}">+${plats.length - 4}</span>`
+      ? `<span class="social-acct-chip" title="${esc(plats.slice(4).map((k) => socialMeta(k, p)?.label || k).join(" / "))}">+${plats.length - 4}</span>`
       : "";
     parts.push(plats.length === 1 ? pills : `<span class="social-pill-group">${pills}${extra}</span>`);
   } else if (p.account_username) {
@@ -132,7 +175,7 @@ function socialRowBadges(p) {
     const firstMissing = missing[0] || "";
     let pendingText = "账号密码待输入中";
     if (plats.length > 1 && missing.length > 0 && missing.length < plats.length) {
-      const mLabel = SOCIAL_META[firstMissing]?.label || firstMissing;
+      const mLabel = socialMeta(firstMissing, p)?.label || firstMissing;
       pendingText = missing.length === 1 ? `${mLabel} 密码待输入` : `${missing.length}/${plats.length} 平台密码待输入`;
     }
     parts.push(`<button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" data-cred-plat="${esc(firstMissing)}" title="点击填写该窗口的账号与密码">${esc(pendingText)}</button>`);
@@ -150,7 +193,7 @@ function getSelectedSocialPlatformList() {
   return String($("fSocialPlatform")?.value || "")
     .split(",")
     .map((x) => x.trim().toLowerCase())
-    .filter((x) => SOCIAL_META[x]);
+    .filter((x) => socialMeta(x));
 }
 
 function getSocialCredDraft(platKey) {
@@ -175,7 +218,7 @@ function loadActiveSocialCredInputs() {
   const effKey = selPlats.includes(activeCredPlatform) ? activeCredPlatform : (selPlats[0] || "__default__");
   activeCredPlatform = effKey;
   const d = getSocialCredDraft(effKey);
-  const meta = SOCIAL_META[effKey];
+  const meta = socialMeta(effKey);
   const prefix = multi && meta ? `${meta.label} · ` : "";
 
   if ($("fAccountUserLabel")) $("fAccountUserLabel").textContent = `${prefix}登录账号 / 邮箱 / 手机`;
@@ -205,7 +248,8 @@ function renderPlatformCredTabs() {
   }
   wrap.hidden = false;
   tabsEl.innerHTML = selPlats.map((pk) => {
-    const m = SOCIAL_META[pk];
+    const m = socialMeta(pk);
+    if (!m) return "";
     const d = getSocialCredDraft(pk);
     const configured = Boolean(d.password || d.has_password);
     const isAct = pk === activeCredPlatform;
@@ -228,10 +272,15 @@ function renderPlatformCredTabs() {
 
 function initSocialCredDrafts(p, preferPlat = "") {
   socialCredDrafts = {};
+  customSocialPlatforms = (Array.isArray(p?.social_custom_platforms) ? p.social_custom_platforms : [])
+    .map(normalizeCustomPlatformEntry)
+    .filter(Boolean);
+  editingCustomPlatformKey = "";
+  if ($("fCustomPlatformEditor")) $("fCustomPlatformEditor").hidden = true;
   const rawPlats = p?.social_platforms || p?.social_platform || "";
   const list = Array.isArray(rawPlats)
-    ? rawPlats.map((x) => String(x || "").trim().toLowerCase()).filter((x) => SOCIAL_META[x])
-    : String(rawPlats || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => SOCIAL_META[x]);
+    ? rawPlats.map((x) => String(x || "").trim().toLowerCase()).filter((x) => x && x !== "custom" && socialMeta(x))
+    : String(rawPlats || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x && x !== "custom" && socialMeta(x));
   const uniq = [...new Set(list)];
   $("fSocialPlatform").value = uniq.join(",");
 
@@ -277,13 +326,29 @@ function renderSocialPlatformPicker() {
   const grid = $("fSocialPlatformsGrid");
   if (!grid) return;
   const selected = new Set(getSelectedSocialPlatformList());
-  grid.innerHTML = Object.entries(SOCIAL_META).map(([key, m]) => {
+  const entries = Object.entries(SOCIAL_META).filter(([key]) => key !== "custom").map(([key, m]) => {
     const active = selected.has(key);
     return `<button type="button" class="social-opt-btn${active ? " active" : ""}" data-plat-opt="${esc(key)}" aria-pressed="${active ? "true" : "false"}">
       <span class="social-opt-ico" style="background:${m.color}">${brandIcon(m.icon)}</span>
       <span>${esc(m.label)}</span>
     </button>`;
-  }).join("");
+  });
+  for (const item of customSocialPlatforms) {
+    const m = customPlatformMeta(item);
+    const active = selected.has(item.key);
+    entries.push(`<div class="social-opt-wrap">
+      <button type="button" class="social-opt-btn${active ? " active" : ""}" data-plat-opt="${esc(item.key)}" aria-pressed="${active ? "true" : "false"}" title="${esc(item.url)}">
+        <span class="social-opt-ico" style="background:${m.color}">${brandIcon(m.icon)}</span>
+        <span>${esc(m.label)}</span>
+      </button>
+      <button type="button" class="social-opt-edit" data-plat-edit="${esc(item.key)}" title="编辑自定义平台「${esc(item.label)}」" aria-label="编辑自定义平台「${esc(item.label)}」">${icon("edit")}</button>
+    </div>`);
+  }
+  entries.push(`<button type="button" class="social-opt-btn social-opt-add" data-plat-add title="添加抖音、快手等自定义平台的首页地址">
+    <span class="social-opt-ico" style="background:#475569">${icon("plus")}</span>
+    <span>自定义</span>
+  </button>`);
+  grid.innerHTML = entries.join("");
   grid.querySelectorAll("[data-plat-opt]").forEach((btn) => {
     btn.onclick = () => {
       const k = btn.dataset.platOpt;
@@ -293,14 +358,118 @@ function renderSocialPlatformPicker() {
       setSelectedSocialPlatforms(next, adding ? k : "");
     };
   });
+  grid.querySelectorAll("[data-plat-edit]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openCustomPlatformEditor(btn.dataset.platEdit);
+    };
+  });
+  const addBtn = grid.querySelector("[data-plat-add]");
+  if (addBtn) addBtn.onclick = () => openCustomPlatformEditor("");
+}
+
+function openCustomPlatformEditor(key = "") {
+  const box = $("fCustomPlatformEditor");
+  if (!box) return;
+  const item = customSocialPlatforms.find((x) => x.key === key);
+  editingCustomPlatformKey = item ? item.key : "";
+  $("fCustomPlatformLabel").value = item ? item.label : "";
+  $("fCustomPlatformUrl").value = item ? item.url : "";
+  $("fCustomPlatformSave").textContent = item ? "保存平台" : "添加平台";
+  $("fCustomPlatformDelete").hidden = !item;
+  $("fCustomPlatformHint").textContent = item
+    ? "修改后，按域名自动匹配填入与「设为启动页」会同步使用新地址。"
+    : "添加后可为该平台单独托管账号与 2FA，打开对应网站时按域名自动匹配。";
+  box.hidden = false;
+  $("fCustomPlatformLabel").focus();
+}
+
+function closeCustomPlatformEditor() {
+  editingCustomPlatformKey = "";
+  if ($("fCustomPlatformEditor")) $("fCustomPlatformEditor").hidden = true;
+}
+
+function saveCustomPlatform() {
+  let url = $("fCustomPlatformUrl").value.trim();
+  if (!url) {
+    $("fCustomPlatformUrl").focus();
+    return toast("请填写平台首页地址，例如 https://www.douyin.com/", true);
+  }
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  let parsed;
+  try { parsed = new URL(url); } catch (_) { parsed = null; }
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || !parsed.hostname) {
+    $("fCustomPlatformUrl").focus();
+    return toast("平台首页地址格式不正确，请填写 http:// 或 https:// 开头的完整网址", true);
+  }
+  url = parsed.href;
+  const dup = customSocialPlatforms.find((x) => x.url === url && x.key !== editingCustomPlatformKey);
+  if (dup) return toast(`该首页地址已添加为「${dup.label}」`, true);
+  if (!editingCustomPlatformKey && customSocialPlatforms.length >= CUSTOM_PLATFORM_LIMIT) {
+    return toast(`每个窗口最多添加 ${CUSTOM_PLATFORM_LIMIT} 个自定义平台`, true);
+  }
+  const isEdit = Boolean(editingCustomPlatformKey);
+  const rawLabel = $("fCustomPlatformLabel").value.trim();
+  const label = (rawLabel || customPlatformLabelFromUrl(url)).slice(0, 40);
+  let key = editingCustomPlatformKey;
+  if (key) {
+    const item = customSocialPlatforms.find((x) => x.key === key);
+    if (!item) return;
+    item.label = label;
+    item.url = url;
+  } else {
+    key = newCustomPlatformKey();
+    customSocialPlatforms.push({ key, label, url });
+  }
+  const cur = getSelectedSocialPlatformList();
+  if (!cur.includes(key)) setSelectedSocialPlatforms([...cur, key], key);
+  else {
+    renderSocialPlatformPicker();
+    loadActiveSocialCredInputs();
+    renderPlatformCredTabs();
+    updateSocialSummary();
+  }
+  closeCustomPlatformEditor();
+  toast(`${isEdit ? "已保存" : "已添加"}自定义平台「${label}」`);
+}
+
+function deleteCustomPlatform() {
+  const key = editingCustomPlatformKey;
+  if (!key) return;
+  const item = customSocialPlatforms.find((x) => x.key === key);
+  const next = getSelectedSocialPlatformList().filter((x) => x !== key);
+  customSocialPlatforms = customSocialPlatforms.filter((x) => x.key !== key);
+  setSelectedSocialPlatforms(next);
+  delete socialCredDrafts[key];
+  closeCustomPlatformEditor();
+  renderSocialPlatformPicker();
+  loadActiveSocialCredInputs();
+  renderPlatformCredTabs();
+  updateSocialSummary();
+  toast(`已删除自定义平台「${item?.label || key}」`);
+}
+
+$("fCustomPlatformSave").onclick = saveCustomPlatform;
+$("fCustomPlatformCancel").onclick = closeCustomPlatformEditor;
+$("fCustomPlatformDelete").onclick = deleteCustomPlatform;
+for (const controlId of ["fCustomPlatformLabel", "fCustomPlatformUrl"]) {
+  $(controlId).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveCustomPlatform();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeCustomPlatformEditor();
+    }
+  });
 }
 
 function setSelectedSocialPlatforms(raw, focusPlat = "") {
   flushActiveSocialCredDraft();
   const prevList = getSelectedSocialPlatformList();
   const list = Array.isArray(raw)
-    ? raw.map((x) => String(x || "").trim().toLowerCase()).filter((x) => SOCIAL_META[x])
-    : String(raw || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => SOCIAL_META[x]);
+    ? raw.map((x) => String(x || "").trim().toLowerCase()).filter((x) => socialMeta(x))
+    : String(raw || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => socialMeta(x));
   const uniq = [...new Set(list)];
 
   // Preserve anything typed while 0 platforms were selected onto the newly selected first platform
@@ -325,7 +494,7 @@ function setSelectedSocialPlatforms(raw, focusPlat = "") {
 function updateSocialSummary() {
   flushActiveSocialCredDraft();
   const keys = getSelectedSocialPlatformList();
-  const platsLabel = keys.map((k) => SOCIAL_META[k]?.label || k).join(" / ");
+  const platsLabel = keys.map((k) => socialMeta(k)?.label || k).join(" / ");
   const users = keys.length
     ? keys.map((k) => getSocialCredDraft(k).username).filter(Boolean)
     : [getSocialCredDraft("__default__").username].filter(Boolean);
@@ -340,10 +509,12 @@ renderSocialPlatformPicker();
 
 $("fApplyPlatformUrl").onclick = () => {
   const keys = String($("fSocialPlatform").value || "").split(",").map((x) => x.trim()).filter(Boolean);
-  const urls = keys.map((k) => SOCIAL_META[k]?.url).filter(Boolean);
+  const urls = keys.map((k) => socialMeta(k)?.url).filter(Boolean);
   if (!urls.length) {
     return toast(
-      keys.includes("email") ? "企业邮箱请在上方「基础设置 → 启动页」填写贵司邮箱登录网址" : "请先勾选至少一个内置平台",
+      keys.includes("email")
+        ? "企业邮箱请在上方「基础设置 → 启动页」填写贵司邮箱登录网址"
+        : "请先勾选至少一个平台；自定义平台需要先填写首页地址",
       true
     );
   }

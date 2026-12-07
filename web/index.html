@@ -3477,6 +3477,18 @@
               </div>
               <input type="hidden" id="fSocialPlatform" value="">
               <div class="social-picker-grid" id="fSocialPlatformsGrid" role="group" aria-labelledby="fSocialPlatformsLabel"></div>
+              <div class="social-custom-editor" id="fCustomPlatformEditor" hidden>
+                <div class="social-custom-row">
+                  <input class="input" id="fCustomPlatformLabel" maxlength="40" placeholder="平台名称（可选，如 抖音）" aria-label="自定义平台名称">
+                  <input class="input" id="fCustomPlatformUrl" dir="ltr" spellcheck="false" autocomplete="off" placeholder="平台首页地址，如 https://www.douyin.com/" aria-label="自定义平台首页地址">
+                </div>
+                <div class="social-custom-actions">
+                  <button class="btn small primary" type="button" id="fCustomPlatformSave">添加平台</button>
+                  <button class="btn small" type="button" id="fCustomPlatformCancel">取消</button>
+                  <button class="btn small danger" type="button" id="fCustomPlatformDelete" hidden>删除平台</button>
+                  <span class="hint" id="fCustomPlatformHint">添加后可为该平台单独托管账号与 2FA，打开对应网站时按域名自动匹配。</span>
+                </div>
+              </div>
             </div>
             <div class="field full" id="fPlatformCredTabsWrap" hidden>
               <div class="social-cred-tabs-box">

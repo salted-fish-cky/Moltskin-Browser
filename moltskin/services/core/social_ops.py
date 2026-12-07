@@ -67,16 +67,22 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}_{os.urandom(6).hex()}"
 
 
-def _primary_platform(raw: str | None) -> str:
+def _primary_platform(raw: str | None, custom_platforms: list[dict[str, str]] | None = None) -> str:
     if not raw:
         return "Web"
-    first = str(raw).split(",")[0].strip()
-    if not first:
+    plats = social_accounts.parse_platforms(raw)
+    if not plats:
         return "Web"
-    meta = social_accounts.SOCIAL_PLATFORMS.get(first.lower())
+    meta = social_accounts.platform_meta(plats[0], custom_platforms)
     if meta and meta.get("label"):
         return str(meta["label"]).split(" ")[0]
-    return first
+    return plats[0]
+
+
+def _profile_custom_platforms(row) -> list[dict[str, str]]:
+    if "social_custom_platforms" not in row.keys():
+        return []
+    return social_accounts.normalize_custom_platforms(json.loads(row["social_custom_platforms"] or "[]"))
 
 
 def _parse_compact_number(raw: str) -> int:
@@ -364,7 +370,7 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
             if prof is None:
                 raise ValueError("关联的浏览器窗口不存在")
             if not platform:
-                platform = _primary_platform(prof["social_platform"])
+                platform = _primary_platform(prof["social_platform"], _profile_custom_platforms(prof))
             if not tz_name:
                 tz_name = prof["browser_timezone"] or prof["proxy_tz"] or "UTC"
             if task_type == "post" and not payload.get("force_override_lock"):
@@ -810,7 +816,7 @@ def record_account_snapshot(profile_id: str, payload: dict[str, Any]) -> dict[st
 
     sid = _new_id("snap")
     now_iso = db.now()
-    platform = str(payload.get("platform") or _primary_platform(prof["social_platform"]))
+    platform = str(payload.get("platform") or _primary_platform(prof["social_platform"], _profile_custom_platforms(prof)))
     handle = str(payload.get("handle") or prof["account_username"] or prof["name"])
     source = str(payload.get("source") or "manual")
 
@@ -961,7 +967,7 @@ def get_analytics_dashboard(platform_filter: str = "all") -> dict[str, Any]:
     accounts: list[dict[str, Any]] = []
 
     for p in profiles:
-        plat = _primary_platform(p["social_platform"])
+        plat = _primary_platform(p["social_platform"], _profile_custom_platforms(p))
         if platform_filter and platform_filter != "all" and plat.lower() != platform_filter.lower():
             continue
         snap = snap_by_pid.get(p["id"])
@@ -1632,7 +1638,7 @@ def enroll_warmup_plan(payload: dict[str, Any]) -> dict[str, Any]:
             prof = conn.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
             if prof is None:
                 continue
-            plat = (tpl["platform"] if tpl["platform"] != "Web" else "") or _primary_platform(prof["social_platform"])
+            plat = (tpl["platform"] if tpl["platform"] != "Web" else "") or _primary_platform(prof["social_platform"], _profile_custom_platforms(prof))
             existing = conn.execute("SELECT id FROM social_warmup_plans WHERE profile_id=?", (pid,)).fetchone()
             if existing:
                 conn.execute(
