@@ -1,3 +1,4 @@
+from moltskin.services.core.web_templates import render_index_html
 """Deterministic Canvas 2D and WebGL pixel noise."""
 
 import os
@@ -36,7 +37,7 @@ def test_canvas_noise_seed_is_stable_and_profile_specific():
 
 def test_editor_exposes_canvas_noise_field():
     web = Path(__file__).resolve().parents[1] / "web"
-    html = (web / "index.html").read_text(encoding="utf-8")
+    html = render_index_html()
     js = (web / "js" / "profiles.js").read_text(encoding="utf-8")
     assert 'id="fCanvasNoise"' in html
     assert 'id="bCanvasNoise"' in html

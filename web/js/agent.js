@@ -139,6 +139,7 @@ const agentState = {
   streaming: false,
   abortCtrl: null,
   pinnedIds: [],
+  attachedEndpoints: [],
   windowFrames: new Map(), // profile_id -> { profile, preview_image }
   activeMonitorPid: "",
   monitorGrid: false,
@@ -335,17 +336,30 @@ function renderPinnedWindowChips() {
   const box = $("agentPinnedChips");
   const addBtn = $("agentPinAddBtn");
   if (!box) return;
-  if (addBtn) addBtn.classList.toggle("compact", agentState.pinnedIds.length > 0);
-  box.innerHTML = agentState.pinnedIds.map((pid) => {
+  const totalCount = agentState.pinnedIds.length + agentState.attachedEndpoints.length;
+  if (addBtn) addBtn.classList.toggle("compact", totalCount > 0);
+  const winChips = agentState.pinnedIds.map((pid) => {
     const p = state.profiles.find((x) => x.id === pid);
     const seq = p ? `#${profileSeq(pid)}` : "";
     const name = p ? p.name : pid;
     const full = seq ? `${seq} ${name}` : name;
     return `<span class="agent-pin-chip" title="${esc(full)}">${agentAvatar(p || { name: pid }, true)}${seq ? `<em class="pin-seq">${esc(seq)}</em>` : ""}<span class="pin-name">${esc(name)}</span><button type="button" data-unpin="${esc(pid)}" aria-label="移除绑定"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
   }).join("");
+  const epChips = agentState.attachedEndpoints.map((ep) => {
+    const key = ep.endpoint || `${ep.platform}/${ep.action}`;
+    return `<span class="agent-pin-chip is-endpoint" title="${esc(ep.title)} (${esc(key)})"><span class="pin-ep-ico" aria-hidden="true">⚡</span><span class="pin-name">${esc(ep.title || key)}</span><button type="button" data-unpin-ep="${esc(key)}" aria-label="移除接口"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
+  }).join("");
+  box.innerHTML = winChips + epChips;
   box.querySelectorAll("[data-unpin]").forEach((btn) => {
     btn.onclick = () => {
       agentState.pinnedIds = agentState.pinnedIds.filter((x) => x !== btn.dataset.unpin);
+      renderPinnedWindowChips();
+    };
+  });
+  box.querySelectorAll("[data-unpin-ep]").forEach((btn) => {
+    btn.onclick = () => {
+      const k = btn.dataset.unpinEp;
+      agentState.attachedEndpoints = agentState.attachedEndpoints.filter((x) => (x.endpoint || `${x.platform}/${x.action}`) !== k);
       renderPinnedWindowChips();
     };
   });
@@ -732,11 +746,11 @@ function clearAllAiActing() {
 }
 
 function upsertMonitorFrame(prof, imgDataUrl) {
-  if (!prof?.id && !imgDataUrl) return;
-  const pid = prof?.id || "default";
+  if (!prof?.id) return;
+  const pid = prof.id;
   const prev = agentState.windowFrames.get(pid);
   agentState.windowFrames.set(pid, {
-    profile: prof || prev?.profile || { id: pid, seq: 1, name: "当前窗口" },
+    profile: prof || prev?.profile,
     preview_image: imgDataUrl || prev?.preview_image || "",
   });
   if (!agentState.activeMonitorPid || !agentState.windowFrames.has(agentState.activeMonitorPid)) {
@@ -1080,6 +1094,26 @@ let historySelection = 0;
 let renamingThreadId = null;
 let confirmDeleteThreadId = null;
 const expandedThreadScopes = new Set();
+const expandedHistoryGroups = new Set();
+const HISTORY_GROUP_LIMIT = { "近 7 天": 10, "更早": 6 };
+const escapeRegExp = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+let historySearchTimer = 0;
+
+function historyHighlight(text, terms) {
+  const raw = String(text ?? "");
+  if (!terms.length) return esc(raw);
+  const re = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+  return raw.split(re).map((part, i) => (i % 2 ? `<mark class="thread-hit">${esc(part)}</mark>` : esc(part))).join("");
+}
+
+function threadWindowLabels(thread) {
+  return (thread.scope_profiles || [])
+    .map(id => {
+      const p = state.profiles.find(profile => profile.id === id);
+      return p ? `#${profileSeq(id)} ${p.name}` : "";
+    })
+    .filter(Boolean);
+}
 
 function placeThreadHistory() {
   const bar = $("agentThreadsBtn").closest(".agent-head").getBoundingClientRect();
@@ -1104,7 +1138,7 @@ function renderThreadHistory() {
   if (!historyItems) return;
   const rawQuery = historySearch.value.trim();
   if (historyClearBtn) historyClearBtn.hidden = !rawQuery;
-  const query = rawQuery.toLocaleLowerCase();
+  const terms = rawQuery.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const today = new Date();
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const yesterdayStart = todayStart - 86400000;
@@ -1117,16 +1151,10 @@ function renderThreadHistory() {
   for (const thread of historyItems) {
     const title = thread.title || "新对话";
     const preview = (thread.preview || "").trim();
-    const searchText = (thread.search_text || "").trim();
-    const windows = (thread.scope_profiles || [])
-      .map(id => {
-        const p = state.profiles.find(profile => profile.id === id);
-        return p ? `#${profileSeq(id)} ${p.name}` : "";
-      })
-      .filter(Boolean);
-
-    if (query && ![title, preview, searchText, ...windows].some(s => s.toLocaleLowerCase().includes(query))) {
-      continue;
+    const windows = thread._wins || (thread._wins = threadWindowLabels(thread));
+    if (terms.length) {
+      const hay = thread._hay || (thread._hay = [title, preview, thread.search_text || "", ...windows].join("\n").toLocaleLowerCase());
+      if (!terms.every(t => hay.includes(t))) continue;
     }
     matches++;
 
@@ -1170,12 +1198,12 @@ function renderThreadHistory() {
         <span class="thread-history-top">
           <span class="thread-history-title-wrap">
             ${thread.pinned && group !== "置顶" ? `<span class="thread-history-pin-mark" aria-hidden="true">${icon("pin")}</span>` : ""}
-            <span class="thread-history-title" title="${esc(title)}">${esc(title)}</span>
+            <span class="thread-history-title" title="${esc(title)}">${historyHighlight(title, terms)}</span>
             ${current ? '<span class="thread-history-badge">当前</span>' : ""}
           </span>
           ${time ? `<time class="thread-history-time" datetime="${esc(tsRaw)}">${esc(time)}</time>` : '<span class="thread-history-time"></span>'}
         </span>
-        ${preview ? `<span class="thread-history-preview">${esc(preview)}</span>` : ""}
+        ${preview ? `<span class="thread-history-preview">${historyHighlight(preview, terms)}</span>` : ""}
       </button>
       ${hasMeta ? `<div class="thread-history-meta" data-meta-load="${esc(thread.id)}">
         ${turnCount > 1 ? `<span class="thread-meta-turns">${turnCount} 轮</span>` : ""}
@@ -1197,11 +1225,22 @@ function renderThreadHistory() {
 
   const sectionsHtml = groupOrder
     .filter(label => groups.get(label).length > 0)
-    .map(label => `<section class="thread-history-section"><h3 class="thread-history-group">${esc(label)}</h3>${groups.get(label).join("")}</section>`)
+    .map(label => {
+      const rows = groups.get(label);
+      const limit = terms.length ? Infinity : (HISTORY_GROUP_LIMIT[label] || Infinity);
+      const folded = !expandedHistoryGroups.has(label) && rows.length > limit;
+      const shown = folded ? rows.slice(0, limit) : rows;
+      const more = folded
+        ? `<button type="button" class="thread-history-more" data-expand-group="${esc(label)}">展开其余 ${rows.length - limit} 段</button>`
+        : "";
+      return `<section class="thread-history-section"><h3 class="thread-history-group">${esc(label)}<span class="thread-history-group-count">${rows.length}</span></h3>${shown.join("")}${more}</section>`;
+    })
     .join("");
 
-  historyList.innerHTML = sectionsHtml || `<p class="thread-history-state" role="status">${query ? "未找到匹配的对话记录" : "暂无历史对话，发送消息后将自动保存"}</p>`;
-  $("agentHistoryCount").textContent = query ? `匹配 ${matches} / ${historyItems.length} 段` : `共 ${matches} 段对话`;
+  historyList.innerHTML = sectionsHtml || (terms.length
+    ? `<p class="thread-history-state" role="status">没有找到「${esc(rawQuery)}」相关的对话<br><button type="button" class="btn small" data-history-clear-search>清除搜索</button></p>`
+    : '<p class="thread-history-state" role="status">暂无历史对话，发送消息后将自动保存</p>');
+  $("agentHistoryCount").textContent = terms.length ? `匹配 ${matches} / ${historyItems.length} 段` : `共 ${matches} 段对话`;
 
   if (renamingThreadId) {
     const inp = historyList.querySelector(".thread-rename-input");
@@ -1236,6 +1275,7 @@ threadHistory.addEventListener("beforetoggle", event => {
   if (open) {
     placeThreadHistory();
     historySearch.value = "";
+    expandedHistoryGroups.clear();
     if (historyClearBtn) historyClearBtn.hidden = true;
     fetchThreadHistory();
   } else {
@@ -1247,7 +1287,8 @@ threadHistory.addEventListener("beforetoggle", event => {
 
 historySearch.addEventListener("input", () => {
   confirmDeleteThreadId = null;
-  renderThreadHistory();
+  clearTimeout(historySearchTimer);
+  historySearchTimer = setTimeout(renderThreadHistory, 90);
 });
 if (historyClearBtn) {
   historyClearBtn.addEventListener("click", event => {
@@ -1332,6 +1373,17 @@ historyList.addEventListener("click", async event => {
   const button = event.target.closest("button");
   if (button?.hasAttribute("data-history-retry")) {
     fetchThreadHistory();
+    return;
+  }
+  if (button?.hasAttribute("data-expand-group")) {
+    expandedHistoryGroups.add(button.dataset.expandGroup);
+    renderThreadHistory();
+    return;
+  }
+  if (button?.hasAttribute("data-history-clear-search")) {
+    historySearch.value = "";
+    renderThreadHistory();
+    historySearch.focus();
     return;
   }
   const row = event.target.closest(".thread-history-row");
@@ -1433,11 +1485,14 @@ async function loadSavedAgentThread(threadId) {
         const u = document.createElement("div");
         u.className = "agent-msg-user";
         const pins = Array.isArray(ev.pinned) ? ev.pinned : [];
-        if (pins.length) {
+        const eps = Array.isArray(ev.endpoints) ? ev.endpoints : [];
+        if (pins.length || eps.length) {
           const pinsHtml = pins.map((pid) => {
             const p = state.profiles.find((x) => x.id === pid);
             return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
-          }).join("");
+          }).join("") + eps.map((ep) =>
+            `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint || `${ep.platform}/${ep.action}`)}</span>`
+          ).join("");
           u.innerHTML = `<div class="agent-user-pins">${pinsHtml}</div><div class="agent-msg-user-text">${esc(ev.text || "")}</div>`;
         } else {
           const td = document.createElement("div");
@@ -2155,8 +2210,143 @@ function agentStepSummary(ev) {
   return summary;
 }
 
+async function downloadAgentDataset(fmt, card) {
+  try {
+    const res = await fetch("/api/v1/agent/export-data", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        format: fmt,
+        title: card.title || card.endpoint || "moltskin-data",
+        rows: Array.isArray(card.rows) ? card.rows : [],
+        raw: card.raw ?? null,
+        summary: `接口：${card.endpoint || ""}${card.query ? ` · 关键词：${card.query}` : ""}${card.profile ? ` · 窗口：${card.profile}` : ""}`,
+      }),
+    });
+    if (!res.ok) throw new Error(`导出失败 (${res.status})`);
+    const blob = await res.blob();
+    const disp = res.headers.get("Content-Disposition") || "";
+    const m = disp.match(/filename\*=UTF-8''([^;]+)/i);
+    const filename = m ? decodeURIComponent(m[1]) : `${(card.endpoint || "data").replace(/[^\w-]+/g, "_")}.${fmt}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast(`已导出 ${filename}`);
+  } catch (err) {
+    toast(err.message || "导出失败", true);
+  }
+}
+
 function renderStructuredCard(card) {
   const el = document.createElement("div");
+  if (card.card_type === "scrape_data") {
+    el.className = "agent-data-card";
+    const rows = Array.isArray(card.rows) ? card.rows : [];
+    const cols = [];
+    const colSeen = new Set();
+    for (const r of rows.slice(0, 20)) {
+      if (!r || typeof r !== "object") continue;
+      for (const k of Object.keys(r)) {
+        if (!colSeen.has(k) && cols.length < 8) { colSeen.add(k); cols.push(k); }
+      }
+    }
+    const fmtCell = (v) => {
+      if (v == null) return "";
+      const s = typeof v === "object" ? JSON.stringify(v) : String(v);
+      return s.length > 80 ? s.slice(0, 80) + "…" : s;
+    };
+    const previewRows = rows.slice(0, 10);
+    const hasShot = typeof card.screenshot === "string" && card.screenshot.startsWith("data:image/");
+    const shotCaption = card.blocked
+      ? "页面现场截图 · 触发登录或验证码限制（点击查看大图）"
+      : (previewRows.length
+          ? "页面现场截图 · 采集完成时的页面画面（点击查看大图）"
+          : "页面现场截图 · 本次未解析到列表数据，可直接查看页面实际状态（点击查看大图）");
+    const shotHtml = hasShot
+      ? `<div class="agent-data-shot">
+          <div class="agent-data-shot-head">
+            <span>${esc(shotCaption)}</span>
+            ${card.url ? `<a href="${esc(card.url)}" target="_blank" rel="noopener" class="agent-data-shot-url" title="${esc(card.url)}">${esc(card.page_title || card.url)}</a>` : ""}
+          </div>
+          <button type="button" class="agent-data-shot-btn" data-shot-zoom="1" title="点击放大查看完整截图">
+            <img src="${esc(card.screenshot)}" alt="采集页面现场截图" loading="lazy">
+          </button>
+        </div>`
+      : "";
+    const hasTable = Boolean(cols.length && previewRows.length);
+    const defaultView = (!hasTable || card.blocked) && hasShot ? "shot" : "table";
+    const tableHtml = hasTable
+      ? `<div class="agent-data-table-wrap"><table class="agent-data-table"><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${previewRows.map((r) => `<tr>${cols.map((c) => `<td title="${esc(typeof r[c] === "object" ? JSON.stringify(r[c]) : String(r[c] ?? ""))}">${esc(fmtCell(r[c]))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${rows.length > 10 ? `<div class="agent-data-more">仅预览前 10 条（共 ${rows.length} 条），导出文件包含全部数据</div>` : ""}`
+      : `<div class="agent-data-empty">暂无表格行，请切换 JSON 或现场截图查看</div>`;
+    const jsonText = JSON.stringify(card.raw ?? rows, null, 2);
+    const metaBadges = [
+      `<span class="agent-data-pill ep">${esc(card.endpoint || card.title)}</span>`,
+      card.profile ? `<span class="agent-data-pill">窗口 · ${esc(card.profile)}</span>` : `<span class="agent-data-pill">公共直连</span>`,
+      `<span class="agent-data-pill">${Number(card.count || rows.length)} 条</span>`,
+      card.elapsed_ms ? `<span class="agent-data-pill">${Number(card.elapsed_ms)}ms</span>` : "",
+    ].filter(Boolean).join("");
+    el.innerHTML = `
+      <div class="agent-data-head">
+        <div class="agent-data-title"><strong>本次调用</strong>${metaBadges}</div>
+        <div class="agent-data-tabs" role="tablist">
+          <button type="button" class="agent-data-tab${defaultView === "table" ? " active" : ""}" data-view="table">表格预览</button>
+          ${hasShot ? `<button type="button" class="agent-data-tab${defaultView === "shot" ? " active" : ""}" data-view="shot">现场截图</button>` : ""}
+          <button type="button" class="agent-data-tab" data-view="json">JSON</button>
+        </div>
+      </div>
+      <div class="agent-data-pane" data-pane="table"${defaultView !== "table" ? " hidden" : ""}>${tableHtml}</div>
+      ${hasShot ? `<div class="agent-data-pane" data-pane="shot"${defaultView !== "shot" ? " hidden" : ""}>${shotHtml}</div>` : ""}
+      <div class="agent-data-pane" data-pane="json" hidden>
+        <div class="agent-data-json-bar"><button type="button" class="btn small" data-copy-json="1">复制 JSON</button></div>
+        <pre class="agent-data-json">${esc(jsonText.length > 24000 ? jsonText.slice(0, 24000) + "\n…（已截断，请点击下方 JSON 按钮导出完整文件）" : jsonText)}</pre>
+      </div>
+      <div class="agent-data-foot">
+        <span class="agent-data-foot-label">导出：</span>
+        <button type="button" class="btn small primary" data-export="xlsx">Excel (.xlsx)</button>
+        <button type="button" class="btn small" data-export="csv">CSV</button>
+        <button type="button" class="btn small" data-export="json">JSON</button>
+        <button type="button" class="btn small" data-export="md">Markdown</button>
+      </div>`;
+    el.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.view;
+        el.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+        el.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== v; });
+      };
+    });
+    el.querySelector("[data-copy-json]")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(jsonText);
+        toast("已复制 JSON 到剪贴板");
+      } catch {
+        toast("复制失败，请使用导出 JSON 按钮", true);
+      }
+    });
+    el.querySelectorAll("[data-export]").forEach((btn) => {
+      btn.onclick = () => downloadAgentDataset(btn.dataset.export, card);
+    });
+    el.querySelector("[data-shot-zoom]")?.addEventListener("click", () => {
+      if (!hasShot) return;
+      const dlg = document.createElement("dialog");
+      dlg.className = "agent-shot-lightbox";
+      dlg.innerHTML = `<div class="agent-shot-lightbox-bar"><span>${esc(card.page_title || card.endpoint || "页面截图")}</span><button type="button" class="btn small">关闭</button></div><img src="${esc(card.screenshot)}" alt="采集页面现场截图">`;
+      dlg.querySelector("button").onclick = () => dlg.close();
+      dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+      dlg.addEventListener("close", () => dlg.remove());
+      document.body.appendChild(dlg);
+      dlg.showModal();
+    });
+    return el;
+  }
+
   if (card.card_type === "memory_saved") {
     el.className = "agent-memory-card";
     const p = card.profile || {};
@@ -2249,30 +2439,39 @@ function renderStructuredCard(card) {
 function buildInteractiveConfirmCard(ev, botContainer) {
   const card = document.createElement("div");
   const kind = ev.confirm_kind || "account";
-  card.className = ("agent-confirm-card " + (kind === "publish" ? "publish" : kind === "picker" ? "picker" : "")).trim();
+  card.className = ("agent-confirm-card " + (kind === "publish" ? "publish" : (kind === "picker" || kind === "scrape_window") ? "picker" : "")).trim();
 
-  // Card Type A: Interactive Multi-Account Picker (`ask_account_choice`)
-  if (kind === "picker") {
+  // Card Type A: Interactive Multi-Account Picker (`ask_account_choice`) and pre-scrape window picker (`scrape_window`)
+  if (kind === "picker" || kind === "scrape_window") {
+    const isScrape = kind === "scrape_window";
     const candidates = ev.profiles || (ev.profile ? [ev.profile] : []);
     const inputType = ev.allow_multiple === false ? "radio" : "checkbox";
-    const optsHtml = candidates.map((p, idx) => `
+    const optsHtml = candidates.map((p, idx) => {
+      const checked = isScrape ? p.id === ev.default_id : idx === 0;
+      const stateHtml = p.virtual
+        ? `<span class="agent-prof-state">将新建</span>`
+        : agentProfileState(p);
+      const tag = p.ops_account ? `<span class="agent-pill warn" title="绑定了社媒账号，不建议用于采集">运营号</span>` : "";
+      return `
       <label class="agent-picker-opt">
-        <input type="${inputType}" name="cfm_${esc(ev.confirm_id)}" value="${esc(p.id)}" ${idx === 0 ? "checked" : ""}>
-        ${agentAvatar(p)}
+        <input type="${inputType}" name="cfm_${esc(ev.confirm_id)}" value="${esc(p.id)}" ${checked ? "checked" : ""}>
+        ${p.virtual ? `<span class="agent-avatar" aria-hidden="true">${icon("plus")}</span>` : agentAvatar(p)}
         ${agentProfileMain(p)}
-        ${agentProfileState(p)}
-      </label>`).join("");
+        ${tag}${stateHtml}
+      </label>`;
+    }).join("");
 
     card.innerHTML = `
-      ${agentCardHead("选择目标窗口", ev.question || "勾选本次要操作的浏览器窗口",
+      ${agentCardHead(isScrape ? "选择采集窗口" : "选择目标窗口", ev.question || "勾选本次要操作的浏览器窗口",
         `<span class="agent-pill">${inputType === "radio" ? "单选" : "可多选"}</span>`)}
       <div class="agent-card-body"><div class="agent-confirm-profs">${optsHtml}</div></div>
       <div class="agent-card-foot agent-confirm-btns">
         <button type="button" class="btn small" data-cfm="no">取消</button>
-        <button type="button" class="btn small primary" data-cfm="yes">继续</button>
+        <button type="button" class="btn small primary" data-cfm="yes">${isScrape ? "开始采集" : "继续"}</button>
       </div>`;
 
     const updateCount = () => {
+      if (isScrape) return;
       const n = card.querySelectorAll("input:checked").length;
       const btn = card.querySelector('[data-cfm="yes"]');
       if (btn) btn.textContent = n ? `继续 (${n})` : "继续";
@@ -2284,8 +2483,10 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       const selected = [...card.querySelectorAll("input:checked")].map((i) => i.value);
       if (approved && !selected.length) return toast("请至少勾选 1 个目标窗口", true);
       card.querySelectorAll("input").forEach((i) => { i.disabled = true; });
-      card.querySelector(".agent-confirm-btns").innerHTML =
-        approved ? agentResolvedHtml(true, `已选定 ${selected.length} 个窗口`) : agentResolvedHtml(false, "已取消");
+      const pickedName = (candidates.find((c) => c.id === selected[0]) || {}).name || "";
+      card.querySelector(".agent-confirm-btns").innerHTML = approved
+        ? agentResolvedHtml(true, isScrape ? `使用窗口：${pickedName}` : `已选定 ${selected.length} 个窗口`)
+        : agentResolvedHtml(false, "已取消");
       await consumeAgentSSE("/agent/confirm", {
         session_id: agentState.sessionId,
         confirm_id: ev.confirm_id,
@@ -2505,7 +2706,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
           if (ev.card) {
             botContainer.appendChild(renderStructuredCard(ev.card));
           }
-          if (["launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "stop_profile", "assign_profile_proxy", "warmup_profile"].includes(ev.tool)) {
+          if (["create_profile", "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "stop_profile", "assign_profile_proxy", "warmup_profile"].includes(ev.tool)) {
             refresh({ silent: true }).catch(() => {});
           }
         } else if (ev.type === "confirm_required") {
@@ -2589,11 +2790,19 @@ function syncAgentComposerInputState() {
 async function sendAgentPrompt(customText) {
   if (voiceState.recording) stopVoiceDictation();
   if (agentState.streaming) return;
-  const text = (typeof customText === "string" ? customText : $("agentInput").value).trim();
+  let text = (typeof customText === "string" ? customText : $("agentInput").value).trim();
+  const sentEndpoints = [...agentState.attachedEndpoints];
+  if (!text && sentEndpoints.length) {
+    text = `请帮我调用已拖入的采集接口（${sentEndpoints.map((e) => e.title || e.endpoint).join("、")}）并整理结果`;
+  }
   if (!text) return;
   if (typeof customText !== "string") {
     $("agentInput").value = "";
     syncAgentComposerInputState();
+  }
+  if (sentEndpoints.length) {
+    agentState.attachedEndpoints = [];
+    renderPinnedWindowChips();
   }
   agentState.awaitingConfirmPids.clear();
   $("agentWelcome").hidden = true;
@@ -2601,12 +2810,15 @@ async function sendAgentPrompt(customText) {
   const timeline = $("agentTimeline");
   const uBubble = document.createElement("div");
   uBubble.className = "agent-msg-user";
-  if (agentState.pinnedIds.length) {
-    const pinsHtml = agentState.pinnedIds.map((pid) => {
+  if (agentState.pinnedIds.length || sentEndpoints.length) {
+    const winPinsHtml = agentState.pinnedIds.map((pid) => {
       const p = state.profiles.find((x) => x.id === pid);
       return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
     }).join("");
-    uBubble.innerHTML = `<div class="agent-user-pins">${pinsHtml}</div><div class="agent-msg-user-text">${esc(text)}</div>`;
+    const epPinsHtml = sentEndpoints.map((ep) =>
+      `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint)}</span>`
+    ).join("");
+    uBubble.innerHTML = `<div class="agent-user-pins">${winPinsHtml}${epPinsHtml}</div><div class="agent-msg-user-text">${esc(text)}</div>`;
   } else {
     const txtDiv = document.createElement("div");
     txtDiv.className = "agent-msg-user-text";
@@ -2630,8 +2842,87 @@ async function sendAgentPrompt(customText) {
     mode: agentState.mode,
     model: `${agentState.provider}::${agentState.model}`,
     pinned_profile_ids: agentState.pinnedIds,
+    attached_endpoints: sentEndpoints,
+    workspace: localStorage.getItem("moltskin.ws_mode") || "base",
   }, botBox);
 }
+
+/* ---------------- 左侧拖入右侧 AI 对话（采集接口卡片 / 浏览器窗口） ---------------- */
+(function initAgentDropZone() {
+  const dock = $("agentDock");
+  const overlay = $("agentDropOverlay");
+  if (!dock || !overlay) return;
+  let depth = 0;
+
+  const isAgentDrop = (e) => {
+    const types = Array.from(e.dataTransfer?.types || []);
+    return types.includes("application/x-moltskin-agent-drop");
+  };
+
+  dock.addEventListener("dragenter", (e) => {
+    if (!isAgentDrop(e)) return;
+    e.preventDefault();
+    depth += 1;
+    overlay.hidden = false;
+    dock.classList.add("is-drop-active");
+  });
+
+  dock.addEventListener("dragover", (e) => {
+    if (!isAgentDrop(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    overlay.hidden = false;
+    dock.classList.add("is-drop-active");
+  });
+
+  dock.addEventListener("dragleave", (e) => {
+    if (!dock.classList.contains("is-drop-active")) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0 || !dock.contains(e.relatedTarget)) {
+      depth = 0;
+      overlay.hidden = true;
+      dock.classList.remove("is-drop-active");
+    }
+  });
+
+  dock.addEventListener("drop", (e) => {
+    depth = 0;
+    overlay.hidden = true;
+    dock.classList.remove("is-drop-active");
+    const raw = e.dataTransfer?.getData("application/x-moltskin-agent-drop");
+    if (!raw) return;
+    e.preventDefault();
+    let item;
+    try { item = JSON.parse(raw); } catch { return; }
+    if (!item || typeof item !== "object") return;
+
+    if (item.type === "profile" && item.id) {
+      if (!agentState.pinnedIds.includes(item.id)) {
+        agentState.pinnedIds.push(item.id);
+        renderPinnedWindowChips();
+      }
+      const p = state.profiles.find((x) => x.id === item.id);
+      toast(`已引用窗口「${p ? p.name : item.id}」到 AI 对话`);
+      $("agentInput")?.focus();
+      return;
+    }
+
+    if (item.type === "endpoint" && item.platform && item.action) {
+      const key = item.endpoint || `${item.platform}/${item.action}`;
+      if (!agentState.attachedEndpoints.some((x) => (x.endpoint || `${x.platform}/${x.action}`) === key)) {
+        agentState.attachedEndpoints.push({
+          platform: item.platform,
+          action: item.action,
+          endpoint: key,
+          title: item.title || key,
+        });
+        renderPinnedWindowChips();
+      }
+      toast(`已拖入采集接口「${item.title || key}」`);
+      $("agentInput")?.focus();
+    }
+  });
+})();
 
 $("agentSendBtn").onclick = () => sendAgentPrompt();
 $("agentInput").addEventListener("input", (e) => {

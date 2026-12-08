@@ -1,3 +1,4 @@
+from moltskin.services.core.web_templates import render_index_html
 """Per-profile unmasked WebGL vendor and renderer overrides."""
 
 import os
@@ -38,7 +39,7 @@ def test_launcher_passes_webgl_preset(tmp_path, monkeypatch):
 
 def test_editor_exposes_webgl_field():
     web = Path(__file__).resolve().parents[1] / "web"
-    html = (web / "index.html").read_text(encoding="utf-8")
+    html = render_index_html()
     js = (web / "js" / "profiles.js").read_text(encoding="utf-8")
     assert 'id="fChromiumWebgl"' in html
     assert 'id="bChromiumWebgl"' in html

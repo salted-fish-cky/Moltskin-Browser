@@ -146,6 +146,19 @@ def api_get_scraper_screenshot(shot_name: str):
     return Response(content=shot_path.read_bytes(), media_type="image/png")
 
 
+@router.get("/api/v1/scraper-ops/collect-window")
+def api_get_collect_window():
+    return {"data": scraper_ops.get_collect_window()}
+
+
+@router.put("/api/v1/scraper-ops/collect-window")
+def api_set_collect_window(payload: dict[str, Any]):
+    try:
+        return {"data": scraper_ops.set_collect_window(payload or {})}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
+
+
 @router.get("/api/v1/scraper-ops/site-cli/directory")
 def api_site_cli_directory():
     return {"data": scraper_ops.get_site_cli_directory()}

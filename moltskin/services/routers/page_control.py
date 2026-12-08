@@ -26,6 +26,30 @@ def _raise_cdp_error(exc: cdp.CDPError):
     _main._raise_cdp_error(exc)
 
 
+@router.get("/api/v1/profiles/{profile_id}/cdp")
+def get_profile_cdp_endpoint(profile_id: str, timeout: float = 5.0):
+    """Return the loopback CDP endpoint for Playwright, browser-use, or Stagehand."""
+    directory = _running_chromium_dir(profile_id)
+    try:
+        port, ws_path = cdp.read_devtools_endpoint(
+            directory, timeout=max(0.2, min(float(timeout), 30.0))
+        )
+    except cdp.CDPError as exc:
+        _raise_cdp_error(exc)
+    ws_url = f"ws://127.0.0.1:{port}{ws_path}"
+    http_url = f"http://127.0.0.1:{port}"
+    return {
+        "data": {
+            "profile_id": profile_id,
+            "port": port,
+            "ws_path": ws_path,
+            "cdp_url": ws_url,
+            "ws_url": ws_url,
+            "http_url": http_url,
+        }
+    }
+
+
 @router.get("/api/v1/profiles/{profile_id}/pages")
 async def list_profile_pages(profile_id: str):
     directory = _running_chromium_dir(profile_id)

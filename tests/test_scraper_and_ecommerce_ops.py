@@ -909,11 +909,11 @@ def test_scraper_multi_platform_site_cli_hub_endpoints_and_ui(api, monkeypatch):
     assert dir_resp.status_code == 200
     dir_data = dir_resp.json()["data"]
     assert dir_data["platforms_count"] == 14
-    assert dir_data["actions_count"] == 105
+    assert dir_data["actions_count"] == 211
     yt_site = next(s for s in dir_data["sites"] if s["platform"] == "youtube")
     assert any(m["key"] == "channel" and m["label"] == "频道作品与粉丝" for m in yt_site["actions_meta"])
     all_meta = [m for s in dir_data["sites"] for m in s["actions_meta"]]
-    assert len(all_meta) == 105
+    assert len(all_meta) == 211
     assert all(m["category"] in {c["key"] for c in dir_data["categories"]} for m in all_meta)
     assert all(m["route"] in ("api", "browser") and m["login"] in ("none", "recommended", "required") for m in all_meta)
     hn_top = next(m for s in dir_data["sites"] if s["platform"] == "hn" for m in s["actions_meta"] if m["key"] == "top")
@@ -963,9 +963,9 @@ def test_scraper_multi_platform_site_cli_hub_endpoints_and_ui(api, monkeypatch):
     assert csv_exp.status_code == 200
     assert "Master AI Agents in 15 Minutes" in csv_exp.text
 
-    # 4. Panel shell + modular workspaces.js expose #page-scraper-cli without breaking CSP
+    # 4. Panel shell + modular ws-scraper.js expose #page-scraper-cli without breaking CSP
     html = api.get("/").text
-    ws_js = api.get("/js/workspaces.js").text
+    ws_js = api.get("/js/ws-scraper.js").text
     for expected in ('id="page-scraper-cli"', 'id="scliPlatformGrid"', 'id="scliEndpointGrid"', 'id="scliDrawer"', 'id="scliRunBtn"', "采集接口市场"):
         assert expected in html
     assert "loadScraperCliHub" in ws_js

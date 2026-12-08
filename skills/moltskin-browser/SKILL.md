@@ -7,12 +7,12 @@ description: Drive isolated Moltskin Chromium browsers (multi-profile cookies, p
 
 Use `moltskin-browser` whenever a task needs **isolated browser profiles**, **separate cookies/logins**, **per-profile proxies**, or **specific Chromium kernel versions (159 / 158 / 156)** while keeping Moltskin's built-in AI Agent and your other tabs untouched.
 
-## Quick Check & Built-In 12-Platform CLI (`site`)
+## Quick Check & Built-In 14-Platform CLI (`site`)
 
-For 12 high-frequency platforms (**YouTube, X, TikTok, Instagram, LinkedIn, Bilibili, Douyin, Xiaohongshu, Amazon, Reddit, GitHub, Hacker News** — 41 vertical creator/content/search commands), prefer `moltskin-browser site` first — it uses sub-second direct APIs where available or fast isolated-world extraction on Moltskin profiles, saving ~90% tokens compared to multi-turn raw DOM snapshots. Add `--format table` or `--format md` for human-readable output:
+For 14 platforms (**YouTube, X, TikTok, Instagram, LinkedIn, Bilibili, Douyin, Xiaohongshu, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook** — 211 vertical creator/content/search commands; run `site list` to browse them all), prefer `moltskin-browser site` first — it uses sub-second direct APIs where available or fast isolated-world extraction on Moltskin profiles, saving ~90% tokens compared to multi-turn raw DOM snapshots. Add `--format table` or `--format md` for human-readable output:
 
 ```bash
-# List all 12 built-in platform CLIs (41 actions) + detected host official CLIs (e.g. douyin-open-cli, gh)
+# List all 14 built-in platform CLIs (211 actions) + detected host official CLIs (e.g. douyin-open-cli, gh)
 moltskin-browser site list --format md
 
 # Creator profile (followers + recent works) & content intelligence

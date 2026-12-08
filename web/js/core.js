@@ -9,7 +9,7 @@ $("skipContent").onclick = (event) => {
 
 const COLUMNS = [
   { key: "sequence", label: "序号" },
-  { key: "group", label: "分组" },
+  { key: "group", label: "所属模块" },
   { key: "proxy", label: "代理 IP" },
   { key: "remark", label: "备注", visible: 0 },
   { key: "created", label: "创建时间", visible: 0 },
@@ -36,11 +36,40 @@ function preferredView() {
   return saved === "grid" || saved === "table" ? saved : (phoneLayout.matches ? "grid" : "table");
 }
 
+/* 所属模块：窗口属于哪个业务模块（创建窗口时必选）；各模块页面只显示属于自己的窗口 */
+const MODULES = [
+  { key: "social", label: "社媒运营", hint: "社媒账号窗口、发帖与养号" },
+  { key: "ai_web", label: "AI 网页", hint: "Claude / ChatGPT / Gemini 稳定窗口" },
+  { key: "ecommerce", label: "跨境电商", hint: "店铺窗口、固定代理 IP" },
+  { key: "scraper", label: "数据采集", hint: "采集接口与网页数据采集" },
+];
+function profileModulesOf(p) {
+  if (!p) return [];
+  const raw = Array.isArray(p.modules) ? p.modules : String(p.module || "").split(",");
+  const set = new Set(raw.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
+  return MODULES.map((m) => m.key).filter((k) => set.has(k));
+}
+function moduleLabelsText(input) {
+  const keys = Array.isArray(input)
+    ? input
+    : typeof input === "object" && input !== null
+      ? profileModulesOf(input)
+      : String(input || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const labels = keys.map((k) => MODULES.find((m) => m.key === k)?.label).filter(Boolean);
+  return labels.length ? labels.join("、") : "未选择";
+}
+const moduleLabel = (key) => MODULES.find((m) => m.key === key)?.label || moduleLabelsText(key);
+/** 新建窗口时默认选中当前所在工作台对应的模块（基础环境不预选，必须手动选）。 */
+function defaultNewWindowModule() {
+  const ws = localStorage.getItem("moltskin.ws_mode") || "base";
+  return MODULES.some((m) => m.key === ws) ? ws : "";
+}
+
 const state = {
   page: "windows",
   profiles: [], proxies: [], groups: [], stats: null, tags: [], engine: null,
   extensions: [], schedules: [],
-  tab: "all", q: "", field: "all", op: "contains", groupId: "", tag: "",
+  tab: "all", q: "", field: "all", op: "contains", groupId: "", moduleKey: "", tag: "",
   sort: "sequence", order: "asc",
   pageNo: 1, pageSize: 10,
   view: preferredView(),
@@ -206,10 +235,19 @@ function proxyLabel(p) {
     badgeHtml: `<span class="badge badge-proxy${pFlag ? " has-flag" : ""}" title="${esc(p.proxy.name || "代理模式")}">${pFlag || esc(protoShort)}</span>`,
   };
 }
-/* Stable per-profile sequence number (creation order), shared by table, AI agent and dialogs. */
+/* Stable per-profile sequence number (custom sort_order, fallback creation order), shared by table, AI agent and dialogs. */
+function orderedProfilesList(list = state.profiles) {
+  return [...(list || [])].sort((a, b) => {
+    const ao = Number(a.sort_order || 0);
+    const bo = Number(b.sort_order || 0);
+    return (ao > 0 ? 0 : 1) - (bo > 0 ? 0 : 1)
+      || ao - bo
+      || String(a.created_at || "").localeCompare(String(b.created_at || ""))
+      || String(a.id).localeCompare(String(b.id));
+  });
+}
 function profileSeq(profileId) {
-  const ordered = [...state.profiles].sort((a, b) =>
-    String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id)));
+  const ordered = orderedProfilesList();
   const idx = ordered.findIndex((x) => x.id === profileId);
   return idx >= 0 ? idx + 1 : "";
 }
@@ -375,11 +413,37 @@ $("promptInput").addEventListener("keydown", (e) => {
 });
 
 let chooseResolve = null;
-function askChoose({ title, label, options, value = "", extra = false, extraLabel = "" }) {
+let chooseIsMulti = false;
+function askChoose({ title, label, options, value = "", values = null, multi = false, extra = false, extraLabel = "" }) {
+  chooseIsMulti = Boolean(multi);
   $("chooseTitle").textContent = title;
   $("chooseLabel").textContent = label;
-  $("chooseSelect").innerHTML = options.map((o) =>
-    `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  const sel = $("chooseSelect");
+  const multiBox = $("chooseMulti");
+  if (chooseIsMulti && multiBox) {
+    const selectedSet = new Set(Array.isArray(values) ? values.map(String) : String(value || "").split(",").map((x) => x.trim()).filter(Boolean));
+    sel.hidden = true;
+    multiBox.hidden = false;
+    multiBox.innerHTML = options.map((o) => {
+      const checked = selectedSet.has(String(o.value));
+      return `<label class="choose-multi-item${checked ? " checked" : ""}">
+        <input type="checkbox" value="${esc(o.value)}" ${checked ? "checked" : ""}>
+        <span class="choose-multi-text">
+          <strong>${esc(o.title || o.label)}</strong>
+          ${o.hint ? `<small>${esc(o.hint)}</small>` : ""}
+        </span>
+      </label>`;
+    }).join("");
+    multiBox.onchange = (e) => {
+      const item = e.target.closest(".choose-multi-item");
+      if (item) item.classList.toggle("checked", e.target.checked);
+    };
+  } else {
+    if (multiBox) { multiBox.hidden = true; multiBox.innerHTML = ""; }
+    sel.hidden = false;
+    sel.innerHTML = options.map((o) =>
+      `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  }
   $("chooseExtra").style.display = extra ? "" : "none";
   if (extra) $("chooseExtra").querySelector("label").textContent = extraLabel;
   $("chooseInput").value = "";
@@ -387,9 +451,14 @@ function askChoose({ title, label, options, value = "", extra = false, extraLabe
   return new Promise((resolve) => { chooseResolve = resolve; });
 }
 $("chooseOk").onclick = () => {
-  const value = $("chooseSelect").value;
   const extraVal = $("chooseInput").value.trim();
-  closeModal("chooseMask", { value, extra: extraVal });
+  if (chooseIsMulti) {
+    const vals = [...$("chooseMulti").querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value);
+    closeModal("chooseMask", { value: vals.join(","), values: vals, extra: extraVal });
+    return;
+  }
+  const value = $("chooseSelect").value;
+  closeModal("chooseMask", { value, values: value ? [value] : [], extra: extraVal });
 };
 
 let confirmResolve = null;
@@ -452,7 +521,7 @@ function go(page) {
   const fromDrawer = mobileNav.open;
   if (fromDrawer) mobileNav.close();
   state.page = page;
-  const pageTitles = { windows: "浏览器窗口", groups: "分组管理", proxies: "代理 IP", vault: "密码保险箱", extensions: "扩展中心", schedules: "定时任务", logs: "操作日志", settings: "设置", help: "使用帮助" };
+  const pageTitles = { windows: "浏览器窗口", proxies: "代理 IP", vault: "密码保险箱", extensions: "扩展中心", schedules: "定时任务", logs: "操作日志", settings: "设置", help: "使用帮助" };
   document.title = "Moltskin";
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.dataset.page === page));
   document.querySelectorAll(".nav-item").forEach((n) => {
@@ -463,14 +532,14 @@ function go(page) {
   closePop();
   if (page === "logs") loadLogs();
   if (page === "proxies") renderProxies();
-  if (page === "groups") renderGroups();
   if (page === "settings") loadSettings();
   if (page === "extensions") { renderExtensions(); loadExtensions(); }
   if (page === "vault" && typeof window.loadVault === "function") { window.loadVault(); }
   if (page === "schedules") { renderSchedules(); loadSchedules(); }
   if (typeof window.syncWorkspaceModeForPage === "function") window.syncWorkspaceModeForPage(page);
   if (page === "memory-pool" && typeof window.loadMemoryPool === "function") window.loadMemoryPool();
-  if (page === "social-analytics" && typeof window.loadSocialAnalytics === "function") window.loadSocialAnalytics();
+  if (page === "social-accounts" && typeof window.loadSocialAccountWindows === "function") window.loadSocialAccountWindows();
+  if (page === "scraper-windows" && typeof window.loadScraperWindows === "function") window.loadScraperWindows();
   if (page === "social-calendar" && typeof window.loadSocialCalendar === "function") window.loadSocialCalendar();
   if (page === "social-warmup" && typeof window.loadSocialWarmup === "function") window.loadSocialWarmup();
   if (page === "social-radar" && typeof window.loadSocialRadar === "function") window.loadSocialRadar();
@@ -499,7 +568,7 @@ function openDashboardRoute() {
     else if ($("profileMask").open && !state.editingId && $("fEngine").value === "chromium") showEditorSection(section);
     return;
   }
-  go(route || "windows");
+  go(route === "social-analytics" ? "social-accounts" : (route || "windows"));  // retired page: old bookmarks land on the account windows
 }
 window.addEventListener("hashchange", openDashboardRoute);
 document.querySelectorAll(".nav-item").forEach((n) => {

@@ -214,7 +214,7 @@ def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> None:
                 raise KernelError(f"Archive member escapes target directory: {member.name!r}")
             if member.issym() or member.islnk():
                 link_target = Path(member.linkname)
-                if link_target.is_absolute():
+                if link_target.is_absolute() or link_target.root:
                     raise KernelError(f"Absolute symlink blocked in kernel archive: {member.name!r} -> {member.linkname!r}")
                 resolved_link = (target.parent / link_target).resolve()
                 if resolved_link != dest_resolved and dest_resolved not in resolved_link.parents:

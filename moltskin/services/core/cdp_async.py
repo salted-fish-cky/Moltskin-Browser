@@ -24,7 +24,7 @@ from typing import Any
 
 from . import cdp as sync_cdp
 from . import humanize
-from .cdp import (
+from .cdp_common import (
     CDPError,
     _KEY_DEFS,
     _SNAPSHOT_JS,

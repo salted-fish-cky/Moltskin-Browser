@@ -1,3 +1,4 @@
+from moltskin.services.core.web_templates import render_index_html
 """Deterministic OfflineAudioContext and decoded-audio noise."""
 
 import os
@@ -37,7 +38,7 @@ def test_audio_noise_seed_is_stable_and_distinct_from_canvas():
 
 def test_editor_exposes_audio_noise_field():
     web = Path(__file__).resolve().parents[1] / "web"
-    html = (web / "index.html").read_text(encoding="utf-8")
+    html = render_index_html()
     js = (web / "js" / "profiles.js").read_text(encoding="utf-8")
     assert 'id="fAudioNoise"' in html
     assert 'id="bAudioNoise"' in html

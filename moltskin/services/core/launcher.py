@@ -708,6 +708,19 @@ def launch(profile_id: str, actor: str = "local", *, background: bool = False) -
                 restore_frontmost_pid(pid_to_keep, 0.70)
 
         Thread(target=_keep_background_silent, args=(front_pid, profile_dir), daemon=True).start()
+    elif not headless and not os.environ.get("PYTEST_CURRENT_TEST"):
+        def _bring_to_foreground(pdir: Path, pid: int) -> None:
+            from . import window_manager as _wm
+
+            for delay in (0.18, 0.55):
+                time.sleep(delay)
+                try:
+                    if not _wm.bring_profile_to_front(pdir) and pid > 0:
+                        restore_frontmost_pid(pid, 0.0)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        Thread(target=_bring_to_foreground, args=(profile_dir, proc.pid), daemon=True).start()
 
     if pending_session_cookies:
         try:

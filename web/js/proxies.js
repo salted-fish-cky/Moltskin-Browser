@@ -1,5 +1,6 @@
 /* ---------------- 分组 ---------------- */
 function renderGroups() {
+  if (!$("groupRows")) return;
   const allGroups = state.groups || [];
   const allProfiles = state.profiles || [];
   const ungroupedProfs = allProfiles.filter((p) => !p.group);
@@ -97,7 +98,7 @@ function renderGroups() {
 }
 if ($("groupSearch")) $("groupSearch").oninput = renderGroups;
 
-$("newGroupBtn").onclick = async () => {
+if ($("newGroupBtn")) $("newGroupBtn").onclick = async () => {
   const name = await askText({ title: "新建分组", label: "分组名称" });
   if (!name || !name.trim()) return;
   try {
@@ -108,7 +109,7 @@ $("newGroupBtn").onclick = async () => {
   } catch (err) { toast(err.message, true); }
 };
 
-$("groupRows").addEventListener("click", async (e) => {
+$("groupRows")?.addEventListener("click", async (e) => {
   const memberChip = e.target.closest("[data-member-detail]");
   const membersBtn = e.target.closest("[data-group-members]");
   const rename = e.target.closest("[data-group-rename]");

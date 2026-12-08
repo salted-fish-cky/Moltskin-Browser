@@ -1668,7 +1668,6 @@ async function refresh({ silent = false } = {}) {
     renderList();
     setNavBadge("navExtensions", extensions.length);
     setNavBadge("navSchedules", schedules.filter((s) => s.enabled).length);
-    if (state.page === "groups") renderGroups();
     if (state.page === "proxies") renderProxies();
     if (state.page === "extensions") renderExtensions();
     if (state.page === "schedules") renderSchedules();
@@ -1720,4 +1719,65 @@ function canAutoRefresh() {
   if (active && (active.tagName === "INPUT" || active.tagName === "SELECT" || active.tagName === "TEXTAREA")) return false;
   return true;
 }
+
+/* ---------------- 侧栏底部：检查 GitHub 新版本更新 ---------------- */
+let latestUpdateInfo = null;
+function applyUpdateButtonState(info) {
+  latestUpdateInfo = info || null;
+  const btn = $("sideUpdateBtn");
+  const badge = $("sideUpdateBadge");
+  const label = $("sideUpdateLabel");
+  if (!btn) return;
+  const hasNew = Boolean(info && info.has_update);
+  btn.classList.toggle("has-update", hasNew);
+  if (badge) {
+    badge.hidden = !hasNew;
+    if (hasNew) badge.textContent = `v${info.latest_version}`;
+  }
+  if (label) label.textContent = hasNew ? "发现新版本" : "检查更新";
+}
+
+async function runUpdateCheck(manual = false) {
+  const btn = $("sideUpdateBtn");
+  const label = $("sideUpdateLabel");
+  if (!btn) return;
+  if (manual) {
+    btn.disabled = true;
+    if (label) label.textContent = "检查中…";
+  }
+  try {
+    const info = await api(`/system/update-check${manual ? "?force=1" : ""}`);
+    applyUpdateButtonState(info);
+    if (!manual) return;
+    if (info?.error) {
+      toast(info.error, true);
+      return;
+    }
+    if (info?.has_update) {
+      const notesHtml = info.notes
+        ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--panel-2);font-size:12px;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(info.notes)}</div>`
+        : "";
+      const ok = await askConfirm({
+        title: `发现新版本 v${info.latest_version}`,
+        text: `当前版本：<b>v${esc(info.current_version)}</b> → 最新版本：<b>v${esc(info.latest_version)}</b>${notesHtml}`,
+        okText: "前往下载更新",
+      });
+      if (ok) {
+        window.open(info.download_url || info.release_url, "_blank", "noopener");
+      }
+    } else {
+      toast(`当前已是最新版本（v${info?.current_version || ""}）`);
+    }
+  } catch (err) {
+    if (manual) toast(err.message || "检查更新失败", true);
+  } finally {
+    if (manual) {
+      btn.disabled = false;
+      applyUpdateButtonState(latestUpdateInfo);
+    }
+  }
+}
+
+$("sideUpdateBtn")?.addEventListener("click", () => runUpdateCheck(true));
+setTimeout(() => runUpdateCheck(false), 2500);
 

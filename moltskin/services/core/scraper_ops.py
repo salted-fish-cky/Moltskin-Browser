@@ -1621,305 +1621,19 @@ def get_scraper_dashboard(job_id: str | None = None) -> dict[str, Any]:
 # Multi-Platform CLI Acquisition Hub (12 Platforms · 41 Actions)
 # ---------------------------------------------------------------------------
 
-SITE_CLI_ACTION_LABELS: dict[str, str] = {
-    "search": "关键词搜索",
-    "trending": "全站趋势热榜",
-    "hot": "热门榜单",
-    "top": "首页热榜",
-    "channel": "频道作品与粉丝",
-    "user": "UP主主页与投稿",
-    "profile": "达人主页与粉丝",
-    "video": "视频详情与数据",
-    "transcript": "视频字幕提取",
-    "comments": "高赞评论提取",
-    "product": "商品详情与评分",
-    "note": "笔记正文与评论",
-    "post": "帖子详情",
-    "thread": "推文串与回复",
-    "repo": "仓库详情与星标",
-    "jobs": "职位搜索",
-    "home": "首页推荐流",
-    "feed": "推荐流视频",
-    "explore": "发现页推荐",
-}
-
-SITE_CLI_PLACEHOLDERS: dict[tuple[str, str], str] = {
-    ("youtube", "search"): "输入搜索词，例如 AI agent 或跨境选品",
-    ("youtube", "channel"): "输入频道 @handle 或主页链接，例如 @JeffSu",
-    ("youtube", "video"): "输入 YouTube 视频 ID 或完整链接，例如 FwOTs4UxQS4",
-    ("youtube", "transcript"): "输入 YouTube 视频 ID 或链接提取双语/原文字幕，例如 FwOTs4UxQS4",
-    ("youtube", "comments"): "输入 YouTube 视频 ID 或链接提取评论，例如 FwOTs4UxQS4",
-    ("x", "search"): "输入推文搜索词，例如 fingerprint browser",
-    ("x", "profile"): "输入 X 用户名或主页链接，例如 @elonmusk",
-    ("x", "thread"): "输入推文完整链接，例如 https://x.com/user/status/...",
-    ("tiktok", "search"): "输入 TikTok 搜索词，例如 desk setup",
-    ("tiktok", "profile"): "输入 TikTok 达人 @handle 或主页链接，例如 @tiktok",
-    ("instagram", "profile"): "输入 Instagram 账号 @handle 或链接，例如 @instagram",
-    ("instagram", "post"): "输入 Instagram 帖子 / Reel 链接",
-    ("instagram", "search"): "输入探索话题词（不含 #），例如 minimalistdesk",
-    ("linkedin", "search"): "输入内容关键词，例如 AI Automation",
-    ("linkedin", "jobs"): "输入职位关键词，例如 AI Engineer",
-    ("linkedin", "profile"): "输入 LinkedIn 个人或公司主页完整 URL",
-    ("bilibili", "search"): "输入 B 站搜索词，例如 独立开发",
-    ("bilibili", "user"): "输入 UP 主 UID 或空间链接，例如 946974",
-    ("bilibili", "video"): "输入 BV 号或视频链接，例如 BV1ypkyzWEus",
-    ("bilibili", "comments"): "输入 BV 号或视频链接提取热评，例如 BV1ypkyzWEus",
-    ("douyin", "search"): "输入抖音搜索词，例如 数码测评",
-    ("douyin", "profile"): "输入抖音达人主页完整链接 https://www.douyin.com/user/...",
-    ("douyin", "video"): "输入抖音视频链接或视频 ID",
-    ("xhs", "search"): "输入小红书种草关键词，例如 桌面好物",
-    ("xhs", "profile"): "输入小红书博主主页链接 https://www.xiaohongshu.com/user/profile/...",
-    ("xhs", "note"): "输入小红书笔记完整链接（含 xsec_token 更佳）",
-    ("amazon", "search"): "输入 Amazon 选品关键词，例如 usb c hub",
-    ("amazon", "product"): "输入 10 位 ASIN 或商品链接，例如 B09B8V1LZ3",
-    ("reddit", "search"): "输入 Reddit 讨论关键词，例如 local llm",
-    ("reddit", "hot"): "输入 Subreddit 名称（可留空看全站 r/popular），例如 LocalLLaMA",
-    ("github", "repo"): "输入 owner/repo 或链接，例如 yushui2022/Moltskin-Browser",
-    ("github", "search"): "输入开源项目关键词，例如 fingerprint browser",
-    ("hn", "search"): "输入 Hacker News 搜索词，例如 chromium",
-}
-
-SITE_CLI_PLACEHOLDERS.update({
-    ("xhs", "user"): "输入小红书博主主页链接 https://www.xiaohongshu.com/user/profile/...",
-    ("tiktok", "video"): "输入 TikTok 视频完整链接",
-    ("reddit", "hot"): "Subreddit 名称（可留空看 r/popular），例如 LocalLLaMA",
-})
-
-# 接口市场分类（对齐 TikHub 常见的 Search / Trending / User Info / User Posts / Post / Comment 等维度）
-SITE_CLI_CATEGORIES: dict[str, str] = {
-    "search": "搜索",
-    "trending": "热榜趋势",
-    "user_info": "用户主页",
-    "post": "作品详情",
-    "comment": "评论",
-    "transcript": "字幕",
-    "shop": "商品",
-    "jobs": "招聘",
-}
-
-# (platform, action) -> (category, 标题, 说明, 登录要求 none|recommended|required, 主要输出字段)
-SITE_CLI_ENDPOINT_META: dict[tuple[str, str], tuple[str, str, str, str, list[str]]] = {
-    ("youtube", "search"): ("search", "视频关键词搜索", "按关键词返回视频标题、频道、时长、播放量与链接", "none", ["title", "author", "duration", "views", "url"]),
-    ("youtube", "trending"): ("trending", "热门趋势视频", "YouTube 当前热门视频榜单", "none", ["title", "author", "views", "url"]),
-    ("youtube", "channel"): ("user_info", "频道主页与作品", "频道名称、订阅数、简介与最新视频列表", "none", ["name", "subscribers", "videos", "items"]),
-    ("youtube", "transcript"): ("transcript", "视频字幕提取", "提取字幕全文与分段时间轴，适合做摘要与翻译", "none", ["language", "segments", "transcript_text"]),
-    ("youtube", "comments"): ("comment", "视频热门评论", "提取视频下的高赞评论与作者", "none", ["author", "text", "likes"]),
-    ("x", "search"): ("search", "推文搜索", "按关键词返回最新推文、作者与互动数", "required", ["author", "text", "likes", "url"]),
-    ("x", "home"): ("trending", "首页推荐流", "绑定账号的 For You 推荐推文", "required", ["author", "text", "url"]),
-    ("x", "thread"): ("post", "推文详情与回复", "单条推文正文及回复串", "required", ["author", "text", "replies"]),
-    ("x", "profile"): ("user_info", "用户主页与推文", "粉丝数、简介与最新推文", "required", ["name", "followers", "bio", "items"]),
-    ("tiktok", "search"): ("search", "视频搜索", "按关键词返回短视频、作者与播放量", "recommended", ["title", "author", "views", "url"]),
-    ("tiktok", "feed"): ("trending", "推荐流视频", "For You 推荐视频列表", "none", ["title", "author", "url"]),
-    ("tiktok", "profile"): ("user_info", "达人主页与作品", "粉丝、获赞、简介与近期作品", "none", ["followers", "likes", "bio", "items"]),
-    ("tiktok", "video"): ("post", "视频详情与数据", "单个视频的文案、播放与互动数据", "none", ["desc", "views", "likes", "comments"]),
-    ("instagram", "profile"): ("user_info", "账号主页与帖子", "粉丝、关注、帖子数与简介", "recommended", ["followers", "following", "posts", "bio"]),
-    ("instagram", "search"): ("search", "话题探索", "按话题标签返回热门帖子", "required", ["url", "caption"]),
-    ("instagram", "post"): ("post", "帖子 / Reel 详情", "单帖文案、点赞与评论数", "recommended", ["caption", "likes", "comments"]),
-    ("linkedin", "search"): ("search", "动态搜索", "按关键词搜索行业动态帖子", "required", ["author", "text", "url"]),
-    ("linkedin", "jobs"): ("jobs", "职位搜索", "按关键词返回职位、公司与地点", "none", ["title", "company", "location", "url"]),
-    ("linkedin", "profile"): ("user_info", "人物 / 公司主页", "头衔、简介与关注者数量", "required", ["name", "headline", "followers"]),
-    ("bilibili", "hot"): ("trending", "全站热门", "B 站全站热门视频、播放与 BV 号", "none", ["title", "author", "views", "url"]),
-    ("bilibili", "search"): ("search", "视频搜索", "按关键词返回视频、UP 主与播放量", "none", ["title", "author", "views", "url"]),
-    ("bilibili", "user"): ("user_info", "UP 主主页与投稿", "粉丝、获赞、投稿数与最新视频", "none", ["name", "followers", "likes", "videos"]),
-    ("bilibili", "video"): ("post", "视频详情与数据", "播放、点赞、投币、收藏与简介", "none", ["views", "likes", "coins", "favorites"]),
-    ("bilibili", "comments"): ("comment", "视频热评", "视频下的热门评论与点赞数", "none", ["author", "text", "likes"]),
-    ("douyin", "hot"): ("trending", "实时热榜", "抖音热点榜话题与热度", "none", ["title", "hot_value", "url"]),
-    ("douyin", "search"): ("search", "视频搜索", "按关键词返回视频、作者与点赞", "recommended", ["title", "author", "likes", "url"]),
-    ("douyin", "profile"): ("user_info", "达人主页与作品", "粉丝、获赞与作品列表", "recommended", ["followers", "likes", "items"]),
-    ("douyin", "video"): ("post", "视频详情与数据", "单个视频的文案与互动数据", "none", ["desc", "likes", "comments"]),
-    ("xhs", "search"): ("search", "笔记搜索", "按关键词返回种草笔记、作者与点赞", "required", ["title", "author", "likes", "url"]),
-    ("xhs", "explore"): ("trending", "发现页推荐", "发现页推荐笔记列表", "recommended", ["title", "author", "url"]),
-    ("xhs", "user"): ("user_info", "博主主页与笔记", "粉丝、获赞收藏与笔记列表", "required", ["followers", "likes", "items"]),
-    ("xhs", "note"): ("post", "笔记正文与评论", "笔记正文、图片、互动数与评论", "required", ["title", "desc", "likes", "comments"]),
-    ("amazon", "search"): ("shop", "商品搜索", "按关键词返回商品、价格、星级与评论数", "none", ["title", "price", "rating", "reviews", "url"]),
-    ("amazon", "product"): ("shop", "ASIN 商品详情", "商品标题、价格、评分、卖点与变体", "none", ["title", "price", "rating", "bullets"]),
-    ("reddit", "search"): ("search", "讨论搜索", "按关键词返回帖子、社区与热度", "recommended", ["title", "subreddit", "points", "url"]),
-    ("reddit", "hot"): ("trending", "社区热帖", "指定 Subreddit 或全站的热门帖子", "recommended", ["title", "points", "comments", "url"]),
-    ("github", "search"): ("search", "仓库搜索", "按关键词返回仓库、Star 与简介", "none", ["repo", "stars", "description", "url"]),
-    ("github", "trending"): ("trending", "Trending 趋势榜", "当日热门仓库与今日新增 Star", "none", ["repo", "stars", "stars_today", "url"]),
-    ("github", "repo"): ("post", "仓库详情", "Star、Fork、语言、简介与最近更新", "none", ["stars", "forks", "language", "description"]),
-    ("hn", "top"): ("trending", "首页热榜", "Hacker News 首页故事、热度与评论数", "none", ["title", "author", "points", "comments", "url"]),
-    ("hn", "search"): ("search", "历史讨论搜索", "Algolia 全文检索历史高赞帖子", "none", ["title", "author", "points", "url"]),
-}
-
-SITE_CLI_CATEGORIES["hashtag"] = "话题标签"
-SITE_CLI_CATEGORIES["discover"] = "发现探索"
-SITE_CLI_CATEGORIES["media"] = "媒体内容"
-
-SITE_CLI_ACTION_LABELS.update({
-    "shorts": "Shorts 短视频", "search_channels": "频道搜索", "playlist": "播放列表", "live": "直播回放",
-    "search_users": "用户搜索", "media": "媒体墙", "hashtag": "话题标签", "music": "音乐作品",
-    "reels": "Reels 短片", "tagged": "被标记内容", "company": "公司主页", "people": "人才搜索",
-    "companies": "公司搜索", "ranking": "全站排行榜", "related": "相关推荐", "tags": "视频标签",
-    "weekly": "每周必看", "discover": "发现页", "board": "博主笔记墙", "reviews": "商品评论",
-    "bestsellers": "畅销榜", "new_releases": "新品榜", "deals": "今日特惠", "new": "最新",
-    "issues": "Issue 列表", "releases": "版本发布", "contributors": "贡献者", "ask": "Ask HN",
-    "show": "Show HN", "item": "帖子与评论",
-})
-
-_E = SITE_CLI_PLACEHOLDERS  # noqa: N816
-_E.update({
-    ("youtube", "shorts"): "输入频道 @handle，例如 @MrBeast",
-    ("youtube", "search_channels"): "输入频道关键词，例如 AI 教程",
-    ("youtube", "playlist"): "输入播放列表 ID 或链接",
-    ("youtube", "live"): "输入频道 @handle 查看直播/回放",
-    ("x", "search_users"): "输入用户关键词，例如 founder",
-    ("x", "media"): "输入 X 用户名，例如 @NASA",
-    ("x", "hashtag"): "输入话题（不含 #），例如 AI",
-    ("tiktok", "search_users"): "输入达人关键词，例如 desk setup",
-    ("tiktok", "hashtag"): "输入话题（不含 #），例如 aitools",
-    ("tiktok", "music"): "输入音乐页链接或 ID",
-    ("tiktok", "comments"): "输入 TikTok 视频完整链接",
-    ("instagram", "reels"): "输入账号 @handle，例如 @instagram",
-    ("instagram", "tagged"): "输入账号 @handle，查看被标记帖子",
-    ("linkedin", "company"): "输入公司 slug 或主页链接，例如 openai",
-    ("linkedin", "people"): "输入人才关键词，例如 AI founder",
-    ("linkedin", "companies"): "输入公司关键词，例如 robotics",
-    ("bilibili", "related"): "输入 BV 号或视频链接，例如 BV1ypkyzWEus",
-    ("bilibili", "tags"): "输入 BV 号或视频链接，例如 BV1ypkyzWEus",
-    ("bilibili", "search_users"): "输入 UP 主关键词，例如 影视飓风",
-    ("douyin", "search_users"): "输入达人关键词，例如 数码",
-    ("douyin", "hashtag"): "输入话题（不含 #），例如 效率工具",
-    ("douyin", "comments"): "输入抖音视频链接",
-    ("xhs", "search_users"): "输入博主关键词，例如 桌面好物",
-    ("xhs", "comments"): "输入小红书笔记完整链接",
-    ("xhs", "hashtag"): "输入话题（不含 #），例如 效率",
-    ("xhs", "board"): "输入小红书博主主页链接",
-    ("amazon", "reviews"): "输入 10 位 ASIN 或商品链接，例如 B09B8V1LZ3",
-    ("amazon", "bestsellers"): "可选：分类 slug，例如 electronics（留空看总榜）",
-    ("amazon", "new_releases"): "可选：分类 slug，例如 electronics（留空看总榜）",
-    ("reddit", "new"): "Subreddit 名称（可留空看全站），例如 LocalLLaMA",
-    ("reddit", "top"): "Subreddit 名称（可留空看全站），例如 LocalLLaMA",
-    ("reddit", "post"): "输入帖子完整链接",
-    ("reddit", "user"): "输入 Reddit 用户名，例如 spez",
-    ("github", "issues"): "输入 owner/repo，例如 microsoft/vscode",
-    ("github", "releases"): "输入 owner/repo，例如 microsoft/vscode",
-    ("github", "contributors"): "输入 owner/repo，例如 microsoft/vscode",
-    ("github", "user"): "输入 GitHub 用户名，例如 torvalds",
-    ("hn", "item"): "输入 HN 帖子 ID 或链接，例如 8863",
-})
-
-SITE_CLI_ENDPOINT_META.update({
-    ("youtube", "video"): ("post", "视频详情", "标题、频道、订阅数、播放与简介", "none", ["title", "author", "stats", "desc"]),
-    ("youtube", "shorts"): ("media", "频道 Shorts", "频道下的 Shorts 短视频列表", "none", ["title", "views", "url"]),
-    ("youtube", "search_channels"): ("search", "频道搜索", "按关键词发现频道与订阅规模", "none", ["name", "subscribers", "url"]),
-    ("youtube", "playlist"): ("post", "播放列表内容", "播放列表中的视频清单", "none", ["title", "author", "url"]),
-    ("youtube", "live"): ("media", "直播与回放", "频道历史直播与回放列表", "none", ["title", "views", "url"]),
-    ("x", "trending"): ("trending", "趋势话题", "X 当前趋势话题与热度", "required", ["topic", "posts", "url"]),
-    ("x", "search_users"): ("search", "用户搜索", "按关键词发现账号与粉丝规模", "required", ["name", "handle", "bio"]),
-    ("x", "media"): ("media", "用户媒体墙", "账号发布的图片/视频推文", "required", ["text", "url"]),
-    ("x", "hashtag"): ("hashtag", "话题推文", "某话题下的最新推文", "required", ["author", "text", "url"]),
-    ("tiktok", "search_users"): ("search", "达人搜索", "按关键词发现 TikTok 达人", "recommended", ["name", "followers", "url"]),
-    ("tiktok", "hashtag"): ("hashtag", "话题视频", "某话题下的热门视频", "none", ["title", "author", "url"]),
-    ("tiktok", "music"): ("media", "音乐作品", "使用某首音乐的视频列表", "none", ["title", "author", "url"]),
-    ("tiktok", "comments"): ("comment", "视频评论", "视频下的热门评论", "recommended", ["author", "text", "likes"]),
-    ("tiktok", "explore"): ("discover", "探索页", "TikTok 探索页内容", "none", ["title", "author", "url"]),
-    ("instagram", "reels"): ("media", "账号 Reels", "账号发布的 Reels 短片", "recommended", ["title", "url"]),
-    ("instagram", "explore"): ("discover", "探索页", "Instagram 探索页推荐", "required", ["title", "url"]),
-    ("instagram", "tagged"): ("media", "被标记内容", "其他人标记该账号的帖子", "recommended", ["title", "url"]),
-    ("linkedin", "company"): ("user_info", "公司主页", "公司简介、行业与员工规模", "recommended", ["name", "headline", "followers"]),
-    ("linkedin", "people"): ("search", "人才搜索", "按关键词搜索职场人物", "required", ["name", "headline", "url"]),
-    ("linkedin", "companies"): ("search", "公司搜索", "按关键词搜索公司", "required", ["name", "url"]),
-    ("bilibili", "ranking"): ("trending", "全站排行榜", "B 站全站综合排行榜与综合得分", "none", ["title", "author", "views", "score"]),
-    ("bilibili", "related"): ("post", "相关推荐视频", "某视频的相关推荐列表", "none", ["title", "author", "views", "url"]),
-    ("bilibili", "tags"): ("hashtag", "视频标签", "视频的话题标签与使用量", "none", ["tag", "use_count", "url"]),
-    ("bilibili", "weekly"): ("trending", "每周必看", "B 站每周必看精选", "none", ["title", "author", "achievement"]),
-    ("bilibili", "search_users"): ("search", "UP 主搜索", "按关键词发现 UP 主", "none", ["name", "followers", "url"]),
-    ("douyin", "search_users"): ("search", "达人搜索", "按关键词发现抖音达人", "recommended", ["name", "followers", "url"]),
-    ("douyin", "hashtag"): ("hashtag", "话题视频", "某话题下的视频", "recommended", ["title", "author", "url"]),
-    ("douyin", "comments"): ("comment", "视频评论", "视频下的热门评论", "recommended", ["author", "text", "likes"]),
-    ("douyin", "discover"): ("discover", "发现页", "抖音发现页推荐内容", "none", ["title", "url"]),
-    ("xhs", "search_users"): ("search", "博主搜索", "按关键词发现小红书博主", "required", ["name", "followers", "url"]),
-    ("xhs", "comments"): ("comment", "笔记评论", "笔记下的热门评论", "required", ["author", "text", "likes"]),
-    ("xhs", "hashtag"): ("hashtag", "话题笔记", "某话题下的笔记", "required", ["title", "author", "url"]),
-    ("xhs", "board"): ("media", "博主笔记墙", "博主的全部笔记列表", "required", ["title", "likes", "url"]),
-    ("amazon", "reviews"): ("comment", "商品评论", "商品的买家评论、评分与时间", "recommended", ["author", "rating", "text", "date"]),
-    ("amazon", "bestsellers"): ("trending", "畅销榜", "分类畅销商品排名", "none", ["rank", "title", "price", "url"]),
-    ("amazon", "new_releases"): ("trending", "新品榜", "分类新品热销排名", "none", ["rank", "title", "price", "url"]),
-    ("amazon", "deals"): ("shop", "今日特惠", "Amazon 当日促销商品", "none", ["title", "price", "url"]),
-    ("reddit", "new"): ("trending", "最新帖子", "Subreddit 或全站最新帖子", "recommended", ["title", "subreddit", "url"]),
-    ("reddit", "top"): ("trending", "本周最热", "Subreddit 或全站本周高赞帖子", "recommended", ["title", "points", "url"]),
-    ("reddit", "post"): ("post", "帖子详情", "帖子正文与评论", "recommended", ["title", "text", "comments"]),
-    ("reddit", "user"): ("user_info", "用户主页", "用户发帖与评论记录", "recommended", ["title", "subreddit", "url"]),
-    ("github", "issues"): ("post", "Issue 列表", "仓库当前打开的 Issue", "none", ["number", "title", "author", "comments"]),
-    ("github", "releases"): ("post", "版本发布", "仓库的 Release 历史", "none", ["tag", "title", "published_at"]),
-    ("github", "contributors"): ("user_info", "贡献者排行", "仓库贡献者与提交次数", "none", ["login", "contributions", "url"]),
-    ("github", "user"): ("user_info", "用户与仓库", "用户资料、关注者与最近仓库", "none", ["name", "followers", "public_repos", "items"]),
-    ("hn", "new"): ("trending", "最新提交", "Hacker News 最新提交的故事", "none", ["title", "author", "points", "url"]),
-    ("hn", "ask"): ("trending", "Ask HN", "社区提问帖子", "none", ["title", "author", "comments", "url"]),
-    ("hn", "show"): ("trending", "Show HN", "社区项目展示帖子", "none", ["title", "author", "points", "url"]),
-    ("hn", "item"): ("comment", "帖子与评论", "单帖标题与顶层评论", "none", ["title", "author", "items"]),
-})
-
-SITE_CLI_ACTION_LABELS.update({
-    "replies": "回复记录", "reposts": "转发记录", "recent": "最新搜索", "page": "主页与动态",
-    "search_pages": "主页搜索", "search_groups": "小组搜索", "marketplace": "商品市场",
-})
-
-_E = SITE_CLI_PLACEHOLDERS  # noqa: N816
-_E.update({
-    ("threads", "profile"): "输入 Threads 用户名，例如 @zuck",
-    ("threads", "replies"): "输入 Threads 用户名，例如 @zuck",
-    ("threads", "reposts"): "输入 Threads 用户名，例如 @zuck",
-    ("threads", "post"): "输入 Threads 帖子完整链接",
-    ("threads", "search"): "输入搜索词，例如 AI agent",
-    ("threads", "recent"): "输入搜索词，按时间排序，例如 AI agent",
-    ("threads", "search_users"): "输入用户关键词，例如 founder",
-    ("facebook", "page"): "输入主页用户名或链接，例如 nasa",
-    ("facebook", "videos"): "输入主页用户名或链接，例如 nasa",
-    ("facebook", "reels"): "输入主页用户名或链接，例如 nasa",
-    ("facebook", "post"): "输入 Facebook 帖子完整链接",
-    ("facebook", "search"): "输入搜索词，例如 ai tools",
-    ("facebook", "search_pages"): "输入主页关键词，例如 skincare",
-    ("facebook", "search_groups"): "输入小组关键词，例如 dropshipping",
-    ("facebook", "marketplace"): "输入商品关键词，例如 iphone 15",
-})
-
-SITE_CLI_ENDPOINT_META.update({
-    ("threads", "profile"): ("user_info", "用户主页与帖子", "粉丝、简介与最新帖子", "none", ["name", "followers", "bio", "items"]),
-    ("threads", "replies"): ("user_info", "用户回复", "用户发表的回复列表", "recommended", ["author", "text", "url"]),
-    ("threads", "reposts"): ("user_info", "用户转发", "用户转发的帖子", "recommended", ["author", "text", "url"]),
-    ("threads", "post"): ("post", "帖子详情与回复", "单帖正文及回复", "none", ["author", "text", "url"]),
-    ("threads", "search"): ("search", "热门搜索", "按关键词返回热门帖子", "recommended", ["author", "text", "url"]),
-    ("threads", "recent"): ("search", "最新搜索", "按关键词返回最新帖子", "recommended", ["author", "text", "time", "url"]),
-    ("threads", "search_users"): ("search", "用户搜索", "按关键词发现账号", "recommended", ["author", "text", "url"]),
-    ("facebook", "page"): ("user_info", "主页与动态", "公共主页简介与最新动态", "recommended", ["name", "bio", "items"]),
-    ("facebook", "videos"): ("media", "主页视频", "主页发布的视频列表", "recommended", ["text", "url"]),
-    ("facebook", "reels"): ("media", "主页 Reels", "主页发布的 Reels 短片", "recommended", ["text", "url"]),
-    ("facebook", "post"): ("post", "帖子详情", "单帖正文与互动", "recommended", ["text", "url"]),
-    ("facebook", "search"): ("search", "公共帖子搜索", "按关键词搜索公开帖子", "required", ["text", "url"]),
-    ("facebook", "search_pages"): ("search", "主页搜索", "按关键词发现公共主页", "required", ["text", "url"]),
-    ("facebook", "search_groups"): ("search", "小组搜索", "按关键词发现公开小组", "required", ["text", "url"]),
-    ("facebook", "marketplace"): ("shop", "商品市场搜索", "Marketplace 商品、价格与地点", "required", ["text", "url"]),
-})
-
-# 内置 Tier 1 公共接口直连（无需浏览器渲染）的接口
-SITE_CLI_FAST_API: set[tuple[str, str]] = {
-    ("hn", "new"), ("hn", "ask"), ("hn", "show"), ("hn", "item"),
-    ("bilibili", "ranking"), ("bilibili", "weekly"), ("bilibili", "related"), ("bilibili", "tags"),
-    ("github", "issues"), ("github", "releases"), ("github", "contributors"), ("github", "user"),
-    ("hn", "top"), ("hn", "search"),
-    ("bilibili", "hot"), ("bilibili", "user"), ("bilibili", "video"),
-    ("github", "search"), ("github", "repo"),
-}
-
-# docs/platform-cli-benchmark.md 中的真机实测耗时（ms）
-SITE_CLI_BENCHMARK_MS: dict[tuple[str, str], int] = {
-    ("bilibili", "user"): 156, ("bilibili", "hot"): 169, ("bilibili", "video"): 178,
-    ("hn", "search"): 755, ("hn", "top"): 809,
-    ("youtube", "search"): 96, ("tiktok", "profile"): 109,
-    ("github", "trending"): 2903, ("youtube", "channel"): 8131, ("amazon", "search"): 1401,
-}
-
-_NO_QUERY_ACTIONS = {
-    "trending", "top", "hot", "home", "feed", "explore", "ranking", "weekly", "new", "ask", "show",
-    "discover", "bestsellers", "new_releases", "deals",
-}
-_OPTIONAL_QUERY = {("reddit", "hot"), ("reddit", "new"), ("reddit", "top"), ("amazon", "bestsellers"), ("amazon", "new_releases")}
-
+from .scraper_cli_catalog import (  # noqa: F401
+    SITE_CLI_ACTION_LABELS,
+    SITE_CLI_BENCHMARK_MS,
+    SITE_CLI_CATEGORIES,
+    SITE_CLI_ENDPOINT_META,
+    SITE_CLI_FAST_API,
+    SITE_CLI_PLACEHOLDERS,
+)
 
 def _action_requires_query(platform: str, action: str) -> bool:
-    return action not in _NO_QUERY_ACTIONS and (platform, action) not in _OPTIONAL_QUERY
+    from ... import site_cli
+
+    return action not in site_cli.NO_QUERY_ACTIONS and (platform, action) not in site_cli.OPTIONAL_QUERY_ACTIONS
 
 
 def build_equivalent_cli_command(
@@ -2124,6 +1838,127 @@ class _DirectSiteSession:
                 pass
 
 
+COLLECT_WINDOW_SETTING = "agent_scrape_window"  # last window actually used; preselected in the agent's card
+COLLECT_POLICY_SETTING = "scrape_window_policies"  # {profile_id: "allow" | "deny"}; absent = "ask"
+COLLECT_WINDOW_NAME = "数据采集"
+COLLECT_POLICIES = ("ask", "allow", "default", "deny")
+
+
+def get_collect_policies() -> dict[str, str]:
+    raw = db.get_setting(COLLECT_POLICY_SETTING, {})
+    return {str(k): str(v) for k, v in raw.items() if v in ("allow", "deny")} if isinstance(raw, dict) else {}
+
+
+def get_collect_window() -> dict[str, Any]:
+    """Per-window collection policy (ask / allow / deny) for every window that may ever be used for collection."""
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT p.id, p.name, p.status, p.social_platform, p.account_username, p.store_guard_enabled "
+            "FROM profiles p JOIN profile_modules pm ON pm.profile_id = p.id "
+            "AND (',' || pm.module || ',') LIKE '%,scraper,%' "
+            "ORDER BY p.created_at ASC, p.id ASC"
+        ).fetchall()
+    policies = get_collect_policies()
+    last = str(db.get_setting(COLLECT_WINDOW_SETTING, "") or "").strip().lower()
+    with db.session() as conn:
+        order = {
+            r["id"]: i
+            for i, r in enumerate(
+                conn.execute(
+                    "SELECT id FROM profiles "
+                    "ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at ASC, id ASC"
+                ).fetchall(),
+                start=1,
+            )
+        }
+    candidates: list[dict[str, Any]] = []
+    for r in rows:
+        seq = order.get(r["id"], 0)  # same window number as the 管理指纹窗口 list
+        if int(r["store_guard_enabled"] or 0) == 1:
+            continue  # shop-guarded windows can never be used for collection
+        candidates.append(
+            {
+                "id": r["id"],
+                "seq": seq,
+                "name": r["name"],
+                "running": r["status"] == "running",
+                "ops_account": bool(r["social_platform"] or r["account_username"]),
+                "is_default_clean": r["name"] == COLLECT_WINDOW_NAME and not bool(r["social_platform"] or r["account_username"]),
+                "policy": policies.get(r["id"], "ask"),
+            }
+        )
+    allowed = [c for c in candidates if c["policy"] == "allow"]
+    primary = next((c for c in allowed if last in (str(c["name"]).lower(), str(c["id"]).lower())), None) or (allowed[0] if allowed else None)
+    for c in candidates:
+        c["is_default"] = bool(primary is not None and c["id"] == primary["id"])
+    return {
+        "selected": primary,  # the window used silently when several are allowed: last used, else the first
+        "allowed": allowed,
+        "shared_name": COLLECT_WINDOW_NAME,
+        "shared_exists": any(c["name"] == COLLECT_WINDOW_NAME for c in candidates),
+        "candidates": candidates,
+    }
+
+
+def set_collect_window(payload: dict[str, Any]) -> dict[str, Any]:
+    """Set one window's policy (``profile_id`` + ``policy``), create+allow the shared window, or reset every policy."""
+    if payload.get("clear"):
+        db.set_setting(COLLECT_POLICY_SETTING, {})
+        db.set_setting(COLLECT_WINDOW_SETTING, "")
+        return get_collect_window()
+    if payload.get("create_shared"):
+        current = get_collect_window()
+        if not current["shared_exists"]:
+            from . import main as _main
+
+            with db.session() as conn:
+                existing = conn.execute("SELECT id FROM profiles WHERE name=?", (COLLECT_WINDOW_NAME,)).fetchone()
+                if existing is not None:  # a window of that name exists in another module: add scraper without losing its other modules
+                    cur_row = conn.execute("SELECT module FROM profile_modules WHERE profile_id=?", (existing["id"],)).fetchone()
+                    merged = db.format_profile_modules([*db.parse_profile_modules(cur_row["module"] if cur_row else ""), "scraper"])
+                    conn.execute(
+                        "INSERT INTO profile_modules(profile_id, module) VALUES (?, ?) "
+                        "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
+                        (existing["id"], merged),
+                    )
+            if existing is None:
+                _main.create_profile(_main.NewProfile(name=COLLECT_WINDOW_NAME, engine="chromium", module="scraper"))
+        shared = next(c for c in get_collect_window()["candidates"] if c["name"] == COLLECT_WINDOW_NAME)
+        policies = get_collect_policies()
+        policies[shared["id"]] = "allow"
+        db.set_setting(COLLECT_POLICY_SETTING, policies)
+        db.set_setting(COLLECT_WINDOW_SETTING, COLLECT_WINDOW_NAME)
+        return get_collect_window()
+    pid = str(payload.get("profile_id") or "").strip()
+    policy = str(payload.get("policy") or "allow").strip().lower()
+    if not pid:
+        raise ValueError("请指定窗口 profile_id")
+    if policy not in COLLECT_POLICIES:
+        raise ValueError("policy 只能是 ask / allow / default / deny")
+    current = get_collect_window()
+    match = next((c for c in current["candidates"] if c["id"] == pid), None)
+    if match is None:
+        raise ValueError("该窗口不存在，或已开启店铺防关联保护，不能作为采集窗口")
+    policies = get_collect_policies()
+    if policy == "ask":
+        policies.pop(pid, None)
+    elif policy == "default":
+        policies[pid] = "allow"
+    else:
+        policies[pid] = policy
+    db.set_setting(COLLECT_POLICY_SETTING, policies)
+    if policy == "default":
+        db.set_setting(COLLECT_WINDOW_SETTING, match["name"])
+    elif policy == "allow":
+        if not current.get("selected"):
+            db.set_setting(COLLECT_WINDOW_SETTING, match["name"])
+    else:
+        cur_win = str(db.get_setting(COLLECT_WINDOW_SETTING, "") or "").strip().lower()
+        if cur_win in (str(match["id"]).lower(), str(match["name"]).lower()):
+            db.set_setting(COLLECT_WINDOW_SETTING, "")
+    return get_collect_window()
+
+
 def get_site_cli_directory() -> dict[str, Any]:
     """Return enriched 12-platform directory + eligible browser profiles for the Web UI."""
     from ... import site_cli
@@ -2154,7 +1989,7 @@ def get_site_cli_directory() -> dict[str, Any]:
                     "benchmark_ms": SITE_CLI_BENCHMARK_MS.get((p, act)),
                     "endpoint": f"/site/{p}/{act}",
                     "requires_query": needs_q,
-                    "accepts_query": needs_q or (p, act) in _OPTIONAL_QUERY,
+                    "accepts_query": needs_q or (p, act) in site_cli.OPTIONAL_QUERY_ACTIONS,
                     "placeholder": SITE_CLI_PLACEHOLDERS.get(
                         (p, act),
                         "无需参数，直接运行" if not needs_q else "输入关键词、账号 @handle 或目标链接",
@@ -2167,10 +2002,12 @@ def get_site_cli_directory() -> dict[str, Any]:
         "platforms_count": raw["platforms_count"],
         "actions_count": raw["actions_count"],
         "sites": enriched_sites,
+        "custom_adapters": raw.get("custom_adapters") or [],
         "categories": [{"key": k, "label": v} for k, v in SITE_CLI_CATEGORIES.items()],
         "run_endpoint": "/api/v1/scraper-ops/site-cli/run",
         "external_official_clis": raw.get("external_official_clis") or [],
         "eligible_profiles": dash.get("eligible_profiles") or [],
+        "collect_window": (get_collect_window().get("selected") or {}).get("name", ""),
     }
 
 
@@ -2210,6 +2047,8 @@ def execute_site_cli_action(payload: dict[str, Any]) -> dict[str, Any]:
     )
     res["markdown_preview"] = site_cli.format_site_output(res, "md")
     res["hibernated_after"] = bool(swap_out_after and sess.profile_id)
+    if sess.active_target_id:
+        res["target_id"] = sess.active_target_id
     return res
 
 

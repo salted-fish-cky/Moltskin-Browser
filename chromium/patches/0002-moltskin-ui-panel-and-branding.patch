@@ -253,44 +253,71 @@ index 92f0a46aa4..b0a2ad495c 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/actions/action_view_controller.h"
  #include "ui/views/background.h"
-@@ -189,6 +194,88 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
+@@ -189,6 +194,90 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
  
  namespace {
  
 +#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +const gfx::VectorIcon& MoltskinToolbarIcon() {
-+  // Crisp orbital globe + meridian browser environment icon (distinct from the
-+  // Control Panel chameleon mark).
++  // Moltskin chameleon brand silhouette (derived from web/logo.svg).
 +  using enum gfx::CommandType;
 +  static constexpr gfx::PathElement kPath[] = {
 +      CANVAS_DIMENSIONS, 192,
 +      PATH_MODE_CLEAR,
-+      // Outer ring
-+      MOVE_TO, 96, 18,
-+      CUBIC_TO, 139, 18, 174, 53, 174, 96,
-+      CUBIC_TO, 174, 139, 139, 174, 96, 174,
-+      CUBIC_TO, 53, 174, 18, 139, 18, 96,
-+      CUBIC_TO, 18, 53, 53, 18, 96, 18, CLOSE,
-+      MOVE_TO, 96, 32,
-+      CUBIC_TO, 61, 32, 32, 61, 32, 96,
-+      CUBIC_TO, 32, 131, 61, 160, 96, 160,
-+      CUBIC_TO, 131, 160, 160, 131, 160, 96,
-+      CUBIC_TO, 160, 61, 131, 32, 96, 32, CLOSE,
-+      // Horizontal equator bar
-+      NEW_PATH,
-+      MOVE_TO, 28, 89, LINE_TO, 164, 89, LINE_TO, 164, 103, LINE_TO, 28, 103, CLOSE,
-+      // Vertical meridian ellipse
-+      NEW_PATH,
-+      MOVE_TO, 96, 22,
-+      CUBIC_TO, 121, 42, 132, 68, 132, 96,
-+      CUBIC_TO, 132, 124, 121, 150, 96, 170,
-+      CUBIC_TO, 71, 150, 60, 124, 60, 96,
-+      CUBIC_TO, 60, 68, 71, 42, 96, 22, CLOSE,
-+      MOVE_TO, 96, 40,
-+      CUBIC_TO, 80, 56, 74, 75, 74, 96,
-+      CUBIC_TO, 74, 117, 80, 136, 96, 152,
-+      CUBIC_TO, 112, 136, 118, 117, 118, 96,
-+      CUBIC_TO, 118, 75, 112, 56, 96, 40, CLOSE,
++      // Moltskin chameleon tail
++      MOVE_TO, 24, 113,
++      CUBIC_TO, 12, 115, 7, 128, 12, 139,
++      CUBIC_TO, 18, 154, 36, 160, 52, 153,
++      CUBIC_TO, 69, 146, 77, 133, 81, 111,
++      LINE_TO, 85, 97,
++      LINE_TO, 69, 88,
++      LINE_TO, 63, 116,
++      CUBIC_TO, 60, 135, 49, 145, 38, 145,
++      CUBIC_TO, 27, 145, 19, 138, 20, 129,
++      CUBIC_TO, 20, 123, 24, 119, 29, 119,
++      CUBIC_TO, 34, 119, 36, 123, 35, 126,
++      CUBIC_TO, 34.4f, 128, 33, 129, 31, 130,
++      CUBIC_TO, 38, 132, 44, 128, 44, 121,
++      CUBIC_TO, 44, 112, 35, 109, 24, 113,
++      CLOSE,
++      // Moltskin chameleon body & eye
++      MOVE_TO, 61, 124,
++      CUBIC_TO, 65, 110, 60, 92, 71, 76,
++      CUBIC_TO, 83, 58, 104, 49, 125, 51,
++      LINE_TO, 135, 52,
++      LINE_TO, 148, 39,
++      CUBIC_TO, 150, 37, 152, 37, 154, 39,
++      LINE_TO, 182, 69,
++      CUBIC_TO, 184.7f, 71.7f, 184.7f, 74.3f, 182, 77,
++      LINE_TO, 180, 79,
++      CUBIC_TO, 175.3f, 81.5f, 169.7f, 82.9f, 163, 83.2f,
++      CUBIC_TO, 167, 85.1f, 171, 85.8f, 175, 85.3f,
++      CUBIC_TO, 166, 97, 153.1f, 102, 135, 103,
++      CUBIC_TO, 124, 113, 111, 119, 97, 120,
++      CUBIC_TO, 82, 121, 75, 117, 70, 114,
++      CLOSE,
++      MOVE_TO, 154, 59.5f,
++      CUBIC_TO, 150.4f, 59.5f, 147.5f, 62.4f, 147.5f, 66,
++      CUBIC_TO, 147.5f, 69.6f, 150.4f, 72.5f, 154, 72.5f,
++      CUBIC_TO, 157.6f, 72.5f, 160.5f, 69.6f, 160.5f, 66,
++      CUBIC_TO, 160.5f, 62.4f, 157.6f, 59.5f, 154, 59.5f, CLOSE,
++      // Moltskin chameleon legs
++      MOVE_TO, 130, 99,
++      LINE_TO, 135, 117,
++      LINE_TO, 148, 116,
++      LINE_TO, 144, 122,
++      LINE_TO, 129, 124,
++      CUBIC_TO, 126.3f, 124, 124.3f, 122.7f, 123, 120,
++      LINE_TO, 116, 108,
++      CLOSE,
++      MOVE_TO, 92, 110,
++      LINE_TO, 104, 115,
++      LINE_TO, 92, 128,
++      LINE_TO, 104, 127,
++      LINE_TO, 99, 134,
++      LINE_TO, 83, 135,
++      CUBIC_TO, 79.7f, 135, 78.7f, 133.3f, 80, 130,
++      CLOSE,
 +  };
 +  static constexpr gfx::VectorIconRep kRep[] = {{kPath}};
 +  static constexpr gfx::VectorIcon kIcon(kRep, 1, "moltskin_toolbar");
@@ -302,39 +329,14 @@ index 92f0a46aa4..b0a2ad495c 100644
 +      base::CommandLine::ForCurrentProcess();
 +  GURL target(command_line->GetSwitchValueASCII(
 +      blink::switches::kMoltskinWorkbenchURL));
-+  const bool has_workbench_target =
-+      target.is_valid() && target.SchemeIs("http");
-+
-+  GURL panel;
-+  if (!has_workbench_target) {
-+    panel = GURL("chrome://moltskin/");
-+    startup::ResolveMoltskinPanelURL(&panel);
-+    if (!panel.SchemeIs("http")) {
-+      return;
-+    }
-+    target = panel.Resolve("#/home");
++  if (!target.is_valid() || !target.SchemeIs("http")) {
++    return;
 +  }
-+
++  // Always open a fresh foreground workbench start-page tab on click so users
++  // get immediate feedback and never accidentally jump to the manager panel.
 +  NavigateParams params(browser, target, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
 +  params.user_gesture = true;
-+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
-+  // Reuse the matching workbench or dashboard tab when it is already open.
-+  // Other pages served by the same loopback host are ordinary working tabs.
-+  TabStripModel* tabs = browser->GetTabStripModel();
-+  for (int i = 0; i < tabs->count(); ++i) {
-+    content::WebContents* tab = tabs->GetWebContentsAt(i);
-+    if (tab->GetVisibleURL().EqualsIgnoringRef(target) && !tab->IsCrashed()) {
-+      tabs->ActivateTabAt(i);
-+      return;
-+    }
-+    if (!has_workbench_target &&
-+        tab->GetVisibleURL().EqualsIgnoringRef(panel)) {
-+      tabs->ActivateTabAt(i);
-+      params.disposition = WindowOpenDisposition::kCurrentTab;
-+      params.source_contents = tab;
-+      break;
-+    }
-+  }
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
 +  Navigate(&params);
 +}
 +#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
@@ -342,7 +344,7 @@ index 92f0a46aa4..b0a2ad495c 100644
  // Gets the display mode for a given browser.
  ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
    // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
-@@ -597,6 +684,14 @@ void ToolbarView::Init() {
+@@ -597,6 +686,14 @@ void ToolbarView::Init() {
      UpdateGlicButtonVisibility();
    }
  

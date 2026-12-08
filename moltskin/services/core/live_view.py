@@ -570,8 +570,20 @@ class LiveViewportRelay:
                 ):
                     return p
             return pages[0]
-        created = self._call("Target.createTarget", {"url": "about:blank", "background": True})
-        return {"target_id": created["targetId"], "title": "", "url": "about:blank", "active": True}
+        fallback_url = "https://www.google.com"
+        try:
+            from . import chromium as _chromium, db as _db
+            with _db.session() as conn:
+                row = conn.execute(
+                    "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') ORDER BY started_at DESC LIMIT 1",
+                    (self.profile_id,),
+                ).fetchone()
+            if row and row["id"]:
+                fallback_url = _chromium.workbench_url(row["id"])
+        except Exception:
+            pass
+        created = self._call("Target.createTarget", {"url": fallback_url, "background": True})
+        return {"target_id": created["targetId"], "title": "", "url": fallback_url, "active": True}
 
     def _attach_and_start(self, target_id: str = "") -> None:
         with self._op_lock:
@@ -879,6 +891,16 @@ class LiveViewportRelay:
                     "Browser.setWindowBounds",
                     {"windowId": win["windowId"], "bounds": {"windowState": state}},
                 )
+                if not self._host_minimized:
+                    try:
+                        self._call("Target.activateTarget", {"targetId": self._target_id}, timeout=1.5)
+                    except Exception:
+                        pass
+                    try:
+                        from . import window_manager as _wm
+                        _wm.bring_profile_to_front(self.profile_dir)
+                    except Exception:
+                        pass
             elif action == "fit_viewport":
                 w = int(body.get("width") or 1280)
                 h = int(body.get("height") or 800)

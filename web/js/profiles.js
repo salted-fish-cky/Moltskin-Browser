@@ -13,7 +13,7 @@ function theadHtml() {
     <th style="--column-width:36px"><input type="checkbox" id="selectAll" aria-label="全选"></th>
     ${sortBtn("name", "窗口名称", 355)}
     ${c.sequence ? '<th style="--column-width:42px">序号</th>' : ""}
-    ${c.group ? `<th style="--column-width:98px">分组</th>` : ""}
+    ${c.group ? `<th style="--column-width:98px">所属模块</th>` : ""}
     ${c.proxy ? `<th style="--column-width:168px">代理 IP</th>` : ""}
     ${c.remark ? `<th style="--column-width:120px">备注</th>` : ""}
     ${c.created ? sortBtn("created_at", "创建时间", 110) : ""}
@@ -35,6 +35,8 @@ function filtered() {
 
   if (state.groupId === "__none__") list = list.filter((p) => !p.group);
   else if (state.groupId) list = list.filter((p) => p.group?.id === state.groupId);
+  if (state.moduleKey === "__none__") list = list.filter((p) => profileModulesOf(p).length === 0);
+  else if (state.moduleKey) list = list.filter((p) => profileModulesOf(p).includes(state.moduleKey));
 
   if (state.tag) list = list.filter((p) => (p.tags || []).includes(state.tag));
 
@@ -44,7 +46,7 @@ function filtered() {
         name: p.name,
         remark: p.remark,
         proxy: p.proxy?.exit_ip || "",
-        group: p.group?.name || "",
+        group: moduleLabelsText(p),
       };
       const pool = state.field === "all" ? Object.values(values) : [values[state.field] || ""];
       const matches = (v) => {
@@ -178,7 +180,7 @@ function rowHtml(p, index) {
     p.chromium_hardware_concurrency && p.chromium_hardware_concurrency + " 核",
     p.chromium_device_memory && p.chromium_device_memory + " GiB",
     p.hardware_reporting === "limited" && "硬件读数受限", p.chromium_mute_audio && "静音", p.chromium_renderer_limit && p.chromium_renderer_limit + " 个渲染进程"].filter(Boolean).join(" · ");
-  return `<tr class="${state.selected.has(p.id) ? "selected" : ""}">
+  return `<tr class="${state.selected.has(p.id) ? "selected" : ""}" data-profile-id="${p.id}" draggable="true">
     <td><input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}"></td>
     <td class="profile-identity">
       <div class="cell-name">
@@ -189,11 +191,13 @@ function rowHtml(p, index) {
         <span class="profile-meta">${statusHtml(p)}<span class="profile-engine" title="${esc(cfg)}" translate="no">Chromium</span>${socialRowBadges(p)}</span>
       </div>
     </td>
-    ${c.sequence ? `<td class="dim">${profileSeq(p.id)}</td>` : ""}
+    ${c.sequence ? `<td class="dim seq-cell" title="上下拖动可调整序号"><span class="row-drag-handle" aria-hidden="true">⋮⋮</span><span>${profileSeq(p.id)}</span></td>` : ""}
     ${c.group ? `<td>
-      <div class="group-cell" data-action="quick-group" data-id="${p.id}" title="点击调整所属分组">
-        <span class="group-cell-pill ${p.group ? "assigned" : ""}">${p.group ? icon("folder") : ""}<span class="ellipsis">${esc(p.group?.name || "未分组")}</span></span>
-        <button type="button" class="group-edit-btn" data-action="quick-group" data-id="${p.id}" aria-label="修改分组" title="修改分组">${icon("edit")}</button>
+      <div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
+        <div class="module-pills-wrap">${profileModulesOf(p).length
+          ? profileModulesOf(p).map((k) => `<span class="group-cell-pill assigned">${icon("folder")}<span class="ellipsis">${esc(moduleLabel(k))}</span></span>`).join("")
+          : `<span class="group-cell-pill"><span class="ellipsis">未选择</span></span>`}</div>
+        <button type="button" class="group-edit-btn" data-action="quick-module" data-id="${p.id}" aria-label="修改所属模块" title="修改所属模块">${icon("edit")}</button>
       </div>
     </td>` : ""}
     ${c.proxy ? `<td>
@@ -246,7 +250,7 @@ function cardHtml(p) {
       <input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}">
       <div class="grow">
         <button type="button" class="env-card-name" data-action="detail" data-id="${p.id}" aria-haspopup="dialog">${esc(p.name)}</button>
-        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-group" data-id="${p.id}" title="点击调整所属分组">${esc(p.group?.name || "未分组")}</button>${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}</div>
+        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块">${esc(moduleLabelsText(p))}</button>${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}</div>
       </div>
       ${statusHtml(p)}
     </div>
@@ -405,7 +409,6 @@ function renderQuota() {
       <div class="quota-track" aria-hidden="true"><span style="width:${Math.max(dayUsed > 0 ? 3 : 0, dayPct).toFixed(1)}%"></span></div>
     </div>`;
   setNavBadge("navWindows", s.profiles_total);
-  setNavBadge("navGroups", s.groups_total ?? state.groups.length);
   setNavBadge("navProxies", pxTotal);
   $("tabAll").textContent = state.profiles.length;
   $("tabRunning").textContent = state.profiles.filter((p) => p.status === "running").length;
@@ -416,6 +419,10 @@ function renderQuota() {
 
 function renderFilterBar() {
   const chips = [];
+  if (state.moduleKey) {
+    const name = state.moduleKey === "__none__" ? "未选择" : moduleLabel(state.moduleKey);
+    chips.push(`<span class="chip">所属模块：${esc(name)}<button data-clear="module" aria-label="清除所属模块筛选">${icon("x")}</button></span>`);
+  }
   if (state.groupId) {
     const name = state.groupId === "__none__" ? "未分组" : (state.groups.find((g) => g.id === state.groupId)?.name || "分组");
     chips.push(`<span class="chip">分组：${esc(name)}<button data-clear="group" aria-label="清除分组筛选">${icon("x")}</button></span>`);
@@ -448,6 +455,7 @@ $("tabs").addEventListener("click", (e) => {
 });
 $("windowEmptyReset").onclick = () => {
   state.groupId = "";
+  state.moduleKey = "";
   state.tag = "";
   state.q = "";
   $("searchInput").value = "";
@@ -458,6 +466,7 @@ $("filterChips").addEventListener("click", (e) => {
   if (!btn) return;
   const what = btn.dataset.clear;
   if (what === "group" || what === "all") state.groupId = "";
+  if (what === "module" || what === "all") state.moduleKey = "";
   if (what === "tag" || what === "all") state.tag = "";
   if (what === "q" || what === "all") { state.q = ""; $("searchInput").value = ""; }
   state.pageNo = 1;
@@ -500,15 +509,13 @@ $("columnsBtn").onclick = (e) => {
 };
 
 $("groupFilterBtn").onclick = (e) => {
+  const count = (key) => state.profiles.filter((p) => (key === "__none__" ? profileModulesOf(p).length === 0 : profileModulesOf(p).includes(key))).length;
   const items = [
-    `<button data-group-pick="">全部分组</button>`,
-    `<button data-group-pick="__none__">未分组</button>`,
-    state.groups.length ? '<div class="sep"></div>' : "",
-    ...state.groups.map((g) => `<button data-group-pick="${g.id}">
-      <span style="flex:1">${esc(g.name)}</span><span class="dim">${g.profile_count ?? ""}</span></button>`),
+    `<button data-module-pick="">全部模块</button>`,
     '<div class="sep"></div>',
-    `<button data-group-new-from-filter="1">${icon("plus")}新建分组并移入窗口…</button>`,
-    `<button data-group-goto-manage="1">${icon("folder")}前往分组管理</button>`,
+    ...MODULES.map((m) => `<button data-module-pick="${m.key}">
+      <span style="flex:1">${esc(m.label)}</span><span class="dim">${count(m.key)}</span></button>`),
+    `<button data-module-pick="__none__"><span style="flex:1">未选择</span><span class="dim">${count("__none__")}</span></button>`,
   ];
   openPop(e.currentTarget, `<div class="scroll-list">${items.join("")}</div>`, { align: "right" });
 };
@@ -524,28 +531,10 @@ if ($("tagFilterBtn")) $("tagFilterBtn").onclick = (e) => {
 };
 
 pop.addEventListener("click", async (e) => {
-  const g = e.target.closest("[data-group-pick]");
+  const m = e.target.closest("[data-module-pick]");
   const t = e.target.closest("[data-tag-pick]");
-  const newGrpFromFilter = e.target.closest("[data-group-new-from-filter]");
-  const gotoGrpManage = e.target.closest("[data-group-goto-manage]");
-  if (newGrpFromFilter) {
-    closePop();
-    const name = await askText({ title: "新建分组", label: "分组名称" });
-    if (!name || !name.trim()) return;
-    try {
-      const grp = await api("/groups", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
-      await refresh({ silent: true });
-      openGroupMembersModal(grp.id);
-    } catch (err) { toast(err.message, true); }
-    return;
-  }
-  if (gotoGrpManage) {
-    closePop();
-    go("groups");
-    return;
-  }
-  if (g) {
-    state.groupId = g.dataset.groupPick;
+  if (m) {
+    state.moduleKey = m.dataset.modulePick;
     state.pageNo = 1;
     closePop();
     renderList();
@@ -637,6 +626,7 @@ async function handleProfileAction(e) {
   if (!el) return;
   const { action, id } = el.dataset;
   if (action === "detail") return openDetail(id);
+  if (action === "quick-module") return openModulePicker([id]);
   if (action === "quick-group") return openQuickGroupModal([id]);
   if (action === "quick-proxy") return openQuickProxyModal(id, el.dataset.seq);
   if (action === "quick-tags") return openQuickTagsModal(id);
@@ -686,7 +676,7 @@ function openRowMenu(anchor, id) {
     <button data-cmd="toggle-pin-resident" data-id="${id}">${icon("pin")}${p.pinned_resident ? "取消常驻锁定" : "常驻锁定（豁免自动换出）"}</button>
     <div class="sep"></div>
     <button data-cmd="edit" data-id="${id}">${icon("edit")}编辑环境</button>
-    <button data-cmd="quick-group" data-id="${id}">${icon("folder")}移动分组</button>
+    <button data-cmd="quick-module" data-id="${id}">${icon("folder")}设置所属模块</button>
     <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}修改代理</button>
     <button data-cmd="duplicate" data-id="${id}">${icon("copy")}复制环境</button>
     <button data-cmd="randomize-chromium" data-id="${id}" ${running ? "disabled" : ""}>${icon("shuffle")}重新生成自洽画像</button>
@@ -705,6 +695,7 @@ pop.addEventListener("click", async (e) => {
   if (cmd === "stop") return stopProfile(id);
   if (cmd === "detail") return openDetail(id);
   if (cmd === "edit") return openProfileModal(id);
+  if (cmd === "quick-module") return openModulePicker([id]);
   if (cmd === "quick-group") return openQuickGroupModal([id]);
   if (cmd === "quick-tags") return openQuickTagsModal(id);
   if (cmd === "quick-proxy") return openQuickProxyModal(id);
@@ -778,23 +769,7 @@ async function runBatch(action) {
   }
 
   const body = { action, ids };
-  if (action === "move") {
-    const options = [{ value: "", label: "未分组" }, ...state.groups.map((g) => ({ value: g.id, label: g.name }))];
-    const res = await askChoose({
-      title: "移动分组", label: "目标分组", options, extra: true, extraLabel: "或新建分组",
-    });
-    if (!res) return;
-    let groupId = res.value || null;
-    if (res.extra) {
-      const existing = state.groups.find((g) => g.name === res.extra);
-      if (existing) groupId = existing.id;
-      else {
-        const group = await api("/groups", { method: "POST", body: JSON.stringify({ name: res.extra }) });
-        groupId = group.id;
-      }
-    }
-    body.group_id = groupId;
-  }
+  if (action === "move") return openModulePicker(ids);
   if (action === "tag") {
     const value = await askText({ title: "编辑标签", label: "标签（逗号分隔，留空清除）", value: "" });
     if (value === null) return;
@@ -1624,7 +1599,7 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   $("fWebrtcPolicy").value = p?.webrtc_policy || "standard";
   $("fChromiumPresetLabel").textContent = "自动匹配 OS、UA、显卡 ANGLE 后端、屏幕尺寸、CPU/内存、微噪声、代理定位与 WebRTC IP。";
   setEngineFields("f", p || {});
-  $("fGroup").value = p?.group?.id || "";
+  renderModuleCheckboxes("fModule", isEdit ? profileModulesOf(p) : (defaultNewWindowModule() ? [defaultNewWindowModule()] : []));
   $("fHeadless").value = p?.headless ? "1" : "0";
   if ($("fTags")) $("fTags").value = (p?.tags || []).join(", ");
   $("fRemark").value = p?.remark || "";
@@ -1717,15 +1692,37 @@ function validatePrivacyChoices(prefix) {
   return true;
 }
 
+function renderModuleCheckboxes(containerId, selectedKeys = []) {
+  const box = $(containerId);
+  if (!box) return;
+  const set = new Set(Array.isArray(selectedKeys) ? selectedKeys : []);
+  box.innerHTML = MODULES.map((m) => {
+    const checked = set.has(m.key);
+    return `<label class="module-check-item${checked ? " checked" : ""}">
+      <input type="checkbox" value="${m.key}" ${checked ? "checked" : ""}>
+      <span class="module-check-text"><strong>${esc(m.label)}</strong><small>${esc(m.hint)}</small></span>
+    </label>`;
+  }).join("");
+  box.onchange = (e) => {
+    const item = e.target.closest(".module-check-item");
+    if (item) item.classList.toggle("checked", e.target.checked);
+  };
+}
+
+function readModuleCheckboxes(containerId) {
+  const box = $(containerId);
+  if (!box) return [];
+  return [...box.querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value);
+}
+
 function fillSelects() {
   fillProxyChoices("f", $("fProxy").value);
   if ($("batchMask").open) fillProxyChoices("b", $("bProxy").value);
 
-  const groupSel = $("fGroup");
-  const currentGroup = groupSel.value;
-  groupSel.innerHTML = '<option value="">未分组</option>' + state.groups.map((g) =>
-    `<option value="${g.id}">${esc(g.name)}</option>`).join("");
-  groupSel.value = currentGroup;
+  const modBox = $("fModule");
+  if (modBox && !modBox.children.length) {
+    renderModuleCheckboxes("fModule", defaultNewWindowModule() ? [defaultNewWindowModule()] : []);
+  }
 }
 
 $("confirmProfile").onclick = async () => {
@@ -1734,6 +1731,12 @@ $("confirmProfile").onclick = async () => {
   const name = $("fName").value.trim();
   if (!name) return reportNameError("请填写窗口名称");
   if (Array.from(name).length > 120) return reportNameError("窗口名称最多 120 个字符");
+  const selectedModules = readModuleCheckboxes("fModule");
+  if (!state.editingId && !selectedModules.length) {
+    toast("请至少选择 1 个所属模块", true);
+    $("fModule")?.querySelector('input[type="checkbox"]')?.focus();
+    return;
+  }
   if (!validateProxyChoice("f") || !validatePrivacyChoices("f") || !updatePlatformPreviewActions("f", true) || !validateUserAgent("f", true)) return;
   flushActiveSocialCredDraft();
   const selPlats = getSelectedSocialPlatformList();
@@ -1744,7 +1747,8 @@ $("confirmProfile").onclick = async () => {
     startup_page: $("fStartupPage").value,
     startup_urls: $("fStartupPage").value === "custom" ? parseStartupUrlsInput("f") : [],
     block_images: $("fBlockImages").checked,
-    group_id: $("fGroup").value || null,
+    module: selectedModules.join(","),
+    modules: selectedModules,
     headless: $("fHeadless").value === "1",
     remark: $("fRemark").value.trim(),
     social_platform: $("fSocialPlatform").value,
@@ -1760,6 +1764,7 @@ $("confirmProfile").onclick = async () => {
     payload.platform_credentials = selPlats.map((pk) => {
       const d = getSocialCredDraft(pk);
       const entry = { platform: pk, username: d.username };
+      if (d.site_url) entry.site_url = d.site_url;
       if (d.password) entry.password = d.password;
       if (d.totp_secret) entry.totp_secret = d.totp_secret;
       return entry;
@@ -1818,17 +1823,6 @@ $("confirmProfile").onclick = async () => {
     form.saving = false;
     if (profileForm === form) renderPresetAction();
   }
-};
-
-$("newGroupInline").onclick = async () => {
-  const name = await askText({ title: "新建分组", label: "分组名称" });
-  if (!name || !name.trim()) return;
-  try {
-    const group = await api("/groups", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
-    await refresh();
-    $("fGroup").value = group.id;
-    toast("分组已创建");
-  } catch (err) { toast(err.message, true); }
 };
 
 function openChromiumSettingsDraft(section = "profileFingerprint") {
@@ -1908,11 +1902,17 @@ function updateBatchPreview() {
   $(id).addEventListener("input", updateBatchPreview);
 });
 function fillBatchSelects() {
-  const groupSel = $("bGroup");
-  groupSel.innerHTML = '<option value="">未分组</option>' + state.groups.map((g) =>
-    `<option value="${g.id}">${esc(g.name)}</option>`).join("");
+  const current = readModuleCheckboxes("bModule");
+  const initial = current.length ? current : (defaultNewWindowModule() ? [defaultNewWindowModule()] : []);
+  renderModuleCheckboxes("bModule", initial);
 }
 $("confirmBatch").onclick = async () => {
+  const batchModules = readModuleCheckboxes("bModule");
+  if (!batchModules.length) {
+    toast("请至少选择 1 个所属模块", true);
+    $("bModule")?.querySelector('input[type="checkbox"]')?.focus();
+    return;
+  }
   if (!validateProxyChoice("b") || !validatePrivacyChoices("b") || !updatePlatformPreviewActions("b", true) || !validateUserAgent("b", true)) return;
   const count = Math.max(1, Math.min(200, Number($("bCount").value) || 1));
   const prefix = $("bPrefix").value.trim() || "环境";
@@ -1920,7 +1920,8 @@ $("confirmBatch").onclick = async () => {
   const pad = (n) => String(n).padStart(String(start + count - 1).length, "0");
   const base = {
     ...engineSettings("b", true),
-    group_id: $("bGroup").value || null,
+    module: batchModules.join(","),
+    modules: batchModules,
     headless: $("bHeadless").value === "1",
     startup_page: $("bStartupPage").value,
     startup_urls: $("bStartupPage").value === "custom" ? parseStartupUrlsInput("b") : [],
@@ -2064,7 +2065,7 @@ function openDetail(id, initialFocus = null) {
   detailView++;
   $("detailName").textContent = p.name;
   $("detailSub").textContent = [
-    p.group?.name || "未分组",
+    moduleLabelsText(p),
     engineName(p),
     `上次启动版本 · ${lastBrowserVersion(p)}`,
     p.proxy ? "指定代理 · " + (p.proxy.name || proxyLabel(p).text) : "系统网络",
@@ -2189,3 +2190,136 @@ $("selfTestBtn").onclick = async () => {
   }
 };
 
+
+
+/* ---------------- 所属模块：设置 / 概览 ---------------- */
+async function openModulePicker(ids) {
+  const first = state.profiles.find((p) => p.id === ids[0]);
+  const initial = ids.length === 1 ? profileModulesOf(first) : [];
+  const res = await askChoose({
+    title: "设置所属模块（可多选）",
+    label: ids.length > 1 ? `勾选目标模块（共 ${ids.length} 个窗口）` : `勾选目标模块 · ${first?.name || ""}`,
+    multi: true,
+    options: MODULES.map((m) => ({ value: m.key, title: m.label, hint: m.hint, label: `${m.label} · ${m.hint}` })),
+    values: initial,
+  });
+  if (!res) return;
+  const chosen = Array.isArray(res.values) ? res.values : [];
+  if (!chosen.length) {
+    toast("请至少勾选 1 个所属模块", true);
+    return;
+  }
+  try {
+    await api("/profiles/batch", {
+      method: "POST",
+      body: JSON.stringify({ action: "module", ids, modules: chosen, module: chosen.join(",") }),
+    });
+    toast(`已设为「${moduleLabelsText(chosen)}」`);
+    await refresh({ silent: true });
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------------- 拖拽上下调整窗口序号 ---------------- */
+(function initProfileRowDragReorder() {
+  const tbody = $("rows");
+  if (!tbody) return;
+  let dragId = null;
+  let dragBlocked = false;
+  let dropTargetId = null;
+  let dropAfter = false;
+
+  const clearDragMarks = () => {
+    tbody.querySelectorAll("tr.is-dragging, tr.drag-over-top, tr.drag-over-bottom").forEach((tr) => {
+      tr.classList.remove("is-dragging", "drag-over-top", "drag-over-bottom");
+    });
+  };
+
+  tbody.addEventListener("pointerdown", (e) => {
+    dragBlocked = Boolean(e.target.closest("input, button, a, select, textarea, .group-cell"));
+  });
+
+  tbody.addEventListener("dragstart", (e) => {
+    const tr = e.target.closest("tr[data-profile-id]");
+    if (!tr || dragBlocked) {
+      e.preventDefault();
+      return;
+    }
+    dragId = tr.dataset.profileId;
+    dropTargetId = null;
+    tr.classList.add("is-dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "copyMove";
+      e.dataTransfer.setData("text/plain", dragId);
+      e.dataTransfer.setData("application/x-moltskin-agent-drop", JSON.stringify({ type: "profile", id: dragId }));
+    }
+  });
+
+  tbody.addEventListener("dragover", (e) => {
+    if (!dragId) return;
+    const tr = e.target.closest("tr[data-profile-id]");
+    if (!tr || tr.dataset.profileId === dragId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const rect = tr.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    if (dropTargetId === tr.dataset.profileId && dropAfter === after) return;
+    tbody.querySelectorAll("tr.drag-over-top, tr.drag-over-bottom").forEach((row) => {
+      row.classList.remove("drag-over-top", "drag-over-bottom");
+    });
+    dropTargetId = tr.dataset.profileId;
+    dropAfter = after;
+    tr.classList.add(after ? "drag-over-bottom" : "drag-over-top");
+  });
+
+  tbody.addEventListener("dragend", () => {
+    dragId = null;
+    dropTargetId = null;
+    dragBlocked = false;
+    clearDragMarks();
+  });
+
+  tbody.addEventListener("drop", async (e) => {
+    if (!dragId) return;
+    e.preventDefault();
+    const tr = e.target.closest("tr[data-profile-id]");
+    const targetId = tr?.dataset.profileId || dropTargetId;
+    const srcId = dragId;
+    const after = tr ? (e.clientY > tr.getBoundingClientRect().top + tr.getBoundingClientRect().height / 2) : dropAfter;
+    dragId = null;
+    dropTargetId = null;
+    clearDragMarks();
+    if (!targetId || srcId === targetId) return;
+
+    const visibleIds = [...tbody.querySelectorAll("tr[data-profile-id]")].map((r) => r.dataset.profileId);
+    const fromIdx = visibleIds.indexOf(srcId);
+    if (fromIdx < 0) return;
+    const nextVisible = visibleIds.filter((id) => id !== srcId);
+    let toIdx = nextVisible.indexOf(targetId);
+    if (toIdx < 0) return;
+    if (after) toIdx += 1;
+    nextVisible.splice(toIdx, 0, srcId);
+    if (nextVisible.every((id, i) => id === visibleIds[i])) return;
+
+    // Optimistic local sort_order update matching backend slot replacement
+    const globalOrder = orderedProfilesList().map((p) => p.id);
+    const visSet = new Set(nextVisible);
+    let vi = 0;
+    const newGlobal = globalOrder.map((id) => (visSet.has(id) ? nextVisible[vi++] : id));
+    const orderMap = new Map(newGlobal.map((id, i) => [id, i + 1]));
+    for (const p of state.profiles) {
+      if (orderMap.has(p.id)) p.sort_order = orderMap.get(p.id);
+    }
+    state.sort = "sequence";
+    state.order = "asc";
+    renderList();
+
+    try {
+      await api("/profiles/reorder", { method: "POST", body: JSON.stringify({ ids: nextVisible }) });
+      toast("窗口序号已更新");
+      await refresh({ silent: true });
+    } catch (err) {
+      toast(err.message || "调整序号失败", true);
+      await refresh({ silent: true });
+    }
+  });
+})();

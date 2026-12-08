@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import hmac
 import os
 from pathlib import Path
@@ -308,6 +310,56 @@ class MoltskinClient:
 
     def status(self, profile_id: str) -> dict[str, Any]:
         return self._request("GET", f"/profiles/{profile_id}/status")
+
+    def cdp_endpoint(self, profile_id: str, *, timeout: float = 5.0) -> dict[str, Any]:
+        """Return loopback CDP connection details (`cdp_url`, `ws_url`, `http_url`, `port`)."""
+        return self._request(
+            "GET", f"/profiles/{profile_id}/cdp", params={"timeout": timeout}
+        )
+
+    def cdp_url(
+        self,
+        profile_id: str,
+        *,
+        launch_if_stopped: bool = True,
+        background: bool = False,
+        timeout: float = 8.0,
+    ) -> str:
+        """Return a ready-to-use loopback CDP URL for Playwright, browser-use, or Stagehand."""
+        if launch_if_stopped:
+            try:
+                info = self.status(profile_id)
+            except MoltskinError:
+                info = {}
+            if str((info or {}).get("state") or "").lower() not in ("running", "starting"):
+                self.launch(profile_id, background=background)
+        ep = self.cdp_endpoint(profile_id, timeout=timeout)
+        return str(ep.get("cdp_url") or ep.get("ws_url") or "")
+
+    @contextmanager
+    def cdp_session(
+        self,
+        profile_id: str,
+        *,
+        background: bool = False,
+        stop_on_exit: bool = True,
+        timeout: float = 8.0,
+    ) -> Iterator[str]:
+        """Context manager that launches an isolated profile, yields its CDP URL, and stops it."""
+        url = self.cdp_url(
+            profile_id,
+            launch_if_stopped=True,
+            background=background,
+            timeout=timeout,
+        )
+        try:
+            yield url
+        finally:
+            if stop_on_exit:
+                try:
+                    self.stop(profile_id)
+                except MoltskinError:
+                    pass
 
     def verify(self, profile_id: str) -> dict[str, Any]:
         return self._request("POST", f"/profiles/{profile_id}/verify")

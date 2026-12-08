@@ -137,6 +137,20 @@ def _raise_windows_browser_pids(pids: list[int]) -> None:
         pass
 
 
+def bring_profile_to_front(profile_dir: Path) -> bool:
+    """Activate and bring the running Chromium desktop window for ``profile_dir`` to the foreground."""
+    pid = _windows_profile_pid(profile_dir) if sys.platform == "win32" else _read_profile_pid(profile_dir)
+    if not pid:
+        return False
+    if sys.platform == "darwin":
+        _raise_macos_browser_pids([pid])
+        return True
+    if sys.platform == "win32":
+        _raise_windows_browser_pids([pid])
+        return True
+    return False
+
+
 def arrange_browser_windows(
     targets: list[tuple[str, Path]],
     *,
