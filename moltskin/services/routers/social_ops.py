@@ -43,6 +43,14 @@ def api_batch_create_calendar_tasks(payload: dict[str, Any]):
         return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
 
 
+@router.post("/api/v1/social-ops/calendar/fanout", status_code=201)
+def api_fanout_calendar_tasks(payload: dict[str, Any]):
+    try:
+        return {"data": social_ops.fanout_calendar_tasks(payload)}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
+
+
 @router.post("/api/v1/social-ops/media", status_code=201)
 async def api_upload_social_media(request: Request, filename: str = ""):
     ctype = (request.headers.get("content-type") or "").lower()
@@ -74,6 +82,76 @@ def api_get_social_media_asset(asset_id: str):
     except KeyError as exc:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
     return FileResponse(target, media_type=mime)
+
+
+@router.get("/api/v1/social-ops/evidence/{filename}")
+def api_get_social_evidence_screenshot(filename: str):
+    try:
+        target, mime = social_ops.get_evidence_file_path(filename)
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
+    return FileResponse(target, media_type=mime)
+
+
+@router.post("/api/v1/social-ops/calendar/emergency-pause")
+def api_emergency_pause_calendar(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    profile_id = str(body.get("profile_id") or "").strip() or None
+    domain = str(body.get("domain") or "social").strip() or "social"
+    return {"data": social_ops.emergency_pause_scheduled_tasks(domain=domain, profile_id=profile_id)}
+
+
+@router.post("/api/v1/social-ops/calendar/resume-paused")
+def api_resume_paused_calendar(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    domain = str(body.get("domain") or "social").strip() or "social"
+    return {"data": social_ops.resume_paused_tasks(domain=domain)}
+
+
+@router.post("/api/v1/social-ops/calendar/{task_id}/open-manage")
+def api_open_task_post_manager(task_id: str):
+    try:
+        return {"data": social_ops.open_task_post_manager(task_id)}
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
+
+
+@router.post("/api/v1/social-ops/calendar/{task_id}/focus-window")
+def api_focus_task_window(task_id: str):
+    try:
+        return {"data": social_ops.focus_task_window(task_id)}
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_INPUT", "message": str(exc)}})
+
+
+@router.get("/api/v1/social-ops/notifications")
+def api_list_social_notifications(limit: int = 50):
+    return {"data": social_ops.list_social_notifications(limit=limit)}
+
+
+@router.delete("/api/v1/social-ops/notifications")
+def api_clear_social_notifications():
+    return {"data": social_ops.clear_social_notifications()}
+
+
+@router.post("/api/v1/social-ops/notifications/test")
+def api_test_social_notification(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    webhook_override = body.get("webhook_url") if "webhook_url" in body else None
+    desktop_override = body.get("desktop") if "desktop" in body else None
+    res = social_ops.dispatch_social_notification(
+        title="通知通道连通性测试",
+        message="当定时发帖出现登录过期、验证码拦截、草稿待确认或发布完成时，将通过此通道即时提醒。",
+        level="warn",
+        force=True,
+        webhook_url_override=str(webhook_override).strip() if webhook_override is not None else None,
+        desktop_override=bool(desktop_override) if desktop_override is not None else None,
+    )
+    return {"data": res}
 
 
 @router.patch("/api/v1/social-ops/calendar/{task_id}")

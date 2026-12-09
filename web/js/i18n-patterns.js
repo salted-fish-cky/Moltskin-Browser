@@ -4,6 +4,13 @@
 (function () {
   "use strict";
 
+  // Pattern callbacks run after i18n.js is loaded; resolve the engine lazily so
+  // this file can still be loaded first without creating a global dependency.
+  const translateText = (text, lang) => {
+    const engine = window.MoltskinI18n;
+    return engine && typeof engine.t === "function" ? engine.t(text, lang) : text;
+  };
+
   window.__MOLTSKIN_I18N_PATTERNS = [
     {
       re: /^共\s*([\d,]+)\s*条$/,

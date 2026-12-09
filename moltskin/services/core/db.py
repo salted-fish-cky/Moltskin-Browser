@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS proxies (
   latitude        REAL,
   longitude       REAL,
   latency_ms      INTEGER,
+  isp_org         TEXT,
+  ip_type         TEXT,
+  purity_score    INTEGER,
+  usage_label     TEXT,
   status          TEXT NOT NULL DEFAULT 'unchecked',
   last_checked_at TEXT,
   created_at      TEXT NOT NULL,
@@ -107,6 +111,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   account_username TEXT NOT NULL DEFAULT '',
   account_password TEXT NOT NULL DEFAULT '',
   totp_secret      TEXT NOT NULL DEFAULT '',
+  email_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  sms_phone        TEXT NOT NULL DEFAULT '',
   cookie_robot_warmed_at TEXT,
   pinned_resident  INTEGER NOT NULL DEFAULT 0 CHECK (pinned_resident IN (0,1)),
   hibernated_tabs  TEXT NOT NULL DEFAULT '[]',
@@ -280,10 +286,12 @@ CREATE TABLE IF NOT EXISTS ops_calendar_tasks (
   jitter_minutes     INTEGER NOT NULL DEFAULT 10,
   slice_duration_min INTEGER NOT NULL DEFAULT 8,
   swap_out_after     INTEGER NOT NULL DEFAULT 1 CHECK (swap_out_after IN (0,1)),
+  publish_mode       TEXT NOT NULL DEFAULT 'auto' CHECK (publish_mode IN ('auto','draft')),
   status             TEXT NOT NULL DEFAULT 'scheduled'
                        CHECK (status IN ('draft','pending_approval','scheduled','running','completed','failed','cancelled')),
   last_run_at        TEXT,
   result_summary     TEXT NOT NULL DEFAULT '',
+  evidence_screenshot TEXT NOT NULL DEFAULT '',
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL
 );
@@ -555,6 +563,19 @@ CREATE TABLE IF NOT EXISTS ecommerce_affiliate_seeds (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ecom_aff_stage ON ecommerce_affiliate_seeds(stage, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS sms_inbox_messages (
+  id          TEXT PRIMARY KEY,
+  phone       TEXT NOT NULL,
+  phone_norm  TEXT NOT NULL,
+  sender      TEXT NOT NULL DEFAULT '',
+  body        TEXT NOT NULL,
+  code        TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT 'webhook',
+  received_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sms_inbox_phone ON sms_inbox_messages(phone_norm, received_at DESC);
 """
 
 
@@ -651,7 +672,9 @@ def init_db() -> None:
         ensure_default_social_profiles(conn)
         ensure_profile_modules(conn)
         ensure_default_collect_window(conn)
+        ensure_default_email_window(conn)
         ensure_default_module_presets(conn)
+        backfill_starter_profile_fingerprints(conn)
 
 
 DEFAULT_STARTER_GROUPS: tuple[tuple[str, str, int], ...] = (
@@ -768,7 +791,7 @@ DEFAULT_STARTER_SOCIAL_PROFILES: tuple[dict[str, Any], ...] = (
 DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     {
         "id": "pf_starter_ai_01",
-        "name": "ChatGPT · 防封稳定窗",
+        "name": "ChatGPT",
         "social_platform": "chatgpt",
         "tags": ["AI 网页", "防封稳定"],
         "startup_url": "https://chatgpt.com/",
@@ -776,7 +799,7 @@ DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pf_starter_ai_02",
-        "name": "Claude · 防封稳定窗",
+        "name": "Claude",
         "social_platform": "claude",
         "tags": ["AI 网页", "防封稳定"],
         "startup_url": "https://claude.ai/new",
@@ -784,7 +807,7 @@ DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pf_starter_ai_03",
-        "name": "Gemini · 防封稳定窗",
+        "name": "Gemini",
         "social_platform": "gemini",
         "tags": ["AI 网页", "防封稳定"],
         "startup_url": "https://gemini.google.com/app",
@@ -792,7 +815,7 @@ DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pf_starter_ai_04",
-        "name": "DeepSeek · 对话稳定窗",
+        "name": "DeepSeek",
         "social_platform": "deepseek",
         "tags": ["AI 网页"],
         "startup_url": "https://chat.deepseek.com/",
@@ -800,7 +823,7 @@ DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pf_starter_ai_05",
-        "name": "Perplexity · 检索研究窗",
+        "name": "Perplexity",
         "social_platform": "perplexity",
         "tags": ["AI 网页", "检索"],
         "startup_url": "https://www.perplexity.ai/",
@@ -808,7 +831,7 @@ DEFAULT_STARTER_AI_PROFILES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pf_starter_ai_06",
-        "name": "Grok · 实时洞察窗",
+        "name": "Grok",
         "social_platform": "grok",
         "tags": ["AI 网页"],
         "startup_url": "https://grok.com/",
@@ -853,7 +876,11 @@ DEFAULT_STARTER_ECOMMERCE_PROFILES: tuple[dict[str, Any], ...] = (
 
 
 PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper")
-_MODULE_SOCIAL = {"x", "tiktok", "instagram", "facebook", "reddit", "youtube", "discord", "linkedin", "telegram", "pinterest"}
+_MODULE_SOCIAL = {
+    "x", "tiktok", "instagram", "facebook", "reddit", "youtube", "discord",
+    "linkedin", "telegram", "pinterest", "xiaohongshu", "douyin", "bilibili", "threads",
+    "gmail", "outlook", "protonmail", "yahoo", "email",
+}
 _MODULE_AI = {"chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek"}
 _MODULE_SHOP = {"amazon", "tiktok_shop", "shopify", "shopee", "temu", "ebay", "etsy", "walmart"}
 
@@ -914,6 +941,54 @@ def ensure_profile_modules(conn: sqlite3.Connection) -> int:
 
 
 DEFAULT_COLLECT_WINDOW_NAME = "数据采集"
+DEFAULT_EMAIL_WINDOW_NAME = "Gmail · 接码邮箱窗"
+_EMAIL_PLATFORM_KEYS = {"gmail", "outlook", "protonmail", "yahoo", "email", "mail", "webmail", "hotmail"}
+
+
+def _starter_chromium_version_hint() -> str:
+    """Resolve installed Chromium version once per seeding pass to avoid repeated disk probes."""
+    try:
+        from chromium import native as chromium_native
+        _, default_ver, _ = chromium_native.build_catalog()
+        if default_ver:
+            return default_ver
+    except Exception:  # noqa: BLE001
+        pass
+    return "159.0.0.0"
+
+
+def _build_starter_fingerprint_bundle(mod_key: str, *, ver_hint: str, platform_key: str = "") -> dict[str, Any]:
+    """Generate a host-OS-matched, randomized coherent hardware fingerprint bundle for a starter window."""
+    from . import chromium_presets
+
+    preset = chromium_presets.generate_chromium_preset("auto", chromium_version=ver_hint)
+    # AI Web windows default to Zero-Noise Pure Native mode to prevent Turnstile / Sentinel PoW loops
+    use_noise = 0 if mod_key == "ai_web" else 1
+    lang = preset["browser_language"]
+    tz = preset["browser_timezone"]
+    if mod_key == "ai_web":
+        if platform_key == "deepseek":
+            lang = "zh-CN"
+            tz = "Asia/Shanghai"
+        else:
+            lang = "en-US"
+            tz = "America/Los_Angeles"
+    return {
+        "chromium_platform": preset["chromium_platform"],
+        "chromium_user_agent": preset["chromium_user_agent"],
+        "chromium_webgl": preset["chromium_webgl"],
+        "chromium_screen": preset["chromium_screen"],
+        "browser_window_size": preset["browser_window_size"],
+        "browser_language": lang,
+        "browser_timezone": tz,
+        "locale_auto": 1,
+        "chromium_hardware_concurrency": int(preset["chromium_hardware_concurrency"]),
+        "chromium_device_memory": int(preset["chromium_device_memory"]),
+        "chromium_canvas_noise": use_noise,
+        "chromium_audio_noise": use_noise,
+        "webrtc_policy": "proxy",
+        "geolocation": "auto",
+    }
 
 
 def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = False) -> str | None:
@@ -944,20 +1019,37 @@ def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = Fal
         udd = config.PROFILES_DIR / pid
         udd.mkdir(mode=0o700, parents=True, exist_ok=True)
         ts = now()
+        fp = _build_starter_fingerprint_bundle("scraper", ver_hint=_starter_chromium_version_hint())
         conn.execute(
             """
             INSERT INTO profiles (
               id, name, group_id, proxy_id, tags, remark, os, engine,
               startup_page, startup_urls, social_platform,
-              chromium_canvas_noise, chromium_audio_noise,
+              chromium_platform, chromium_user_agent, chromium_webgl,
+              chromium_screen, browser_window_size, browser_language, browser_timezone, locale_auto,
+              chromium_hardware_concurrency, chromium_device_memory,
+              chromium_canvas_noise, chromium_audio_noise, webrtc_policy, geolocation,
               user_data_dir, status, created_at, updated_at
-            ) VALUES (?, ?, NULL, NULL, ?, ?, 'native', 'chromium', 'blank', '[]', '', 1, 1, ?, 'ready', ?, ?)
+            ) VALUES (?, ?, NULL, NULL, ?, ?, 'native', 'chromium', 'blank', '[]', '', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
             """,
             (
                 pid,
                 DEFAULT_COLLECT_WINDOW_NAME,
                 json.dumps(["默认采集", "免登录"], ensure_ascii=False),
                 "默认免登录采集窗口，无需账号密码，可直接用于公开网页与接口数据采集",
+                fp["chromium_platform"],
+                fp["chromium_user_agent"],
+                fp["chromium_webgl"],
+                fp["chromium_screen"],
+                fp["browser_window_size"],
+                fp["browser_language"],
+                fp["browser_timezone"],
+                fp["chromium_hardware_concurrency"],
+                fp["chromium_device_memory"],
+                fp["chromium_canvas_noise"],
+                fp["chromium_audio_noise"],
+                fp["webrtc_policy"],
+                fp["geolocation"],
                 str(udd),
                 ts,
                 ts,
@@ -1001,6 +1093,100 @@ def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = Fal
     return pid
 
 
+def ensure_default_email_window(conn: sqlite3.Connection, *, force: bool = False) -> str | None:
+    """Seed one clean, credential-free Gmail window ('Gmail · 接码邮箱窗') once so users discover bound email OTP."""
+    if not force and (
+        os.getenv("MOLTSKIN_DISABLE_STARTER_GROUPS") == "1"
+        or "PYTEST_CURRENT_TEST" in os.environ
+    ):
+        return None
+    seeded = conn.execute("SELECT value FROM settings WHERE key='default_email_window_v1'").fetchone()
+    if seeded and not force:
+        return None
+
+    existing_email_id: str | None = None
+    for r in conn.execute("SELECT id, name, social_platform, startup_urls FROM profiles").fetchall():
+        plats = {x.strip().lower() for x in str(r["social_platform"] or "").split(",") if x.strip()}
+        urls = str(r["startup_urls"] or "").lower()
+        if (
+            str(r["name"] or "").strip() == DEFAULT_EMAIL_WINDOW_NAME
+            or bool(plats & _EMAIL_PLATFORM_KEYS)
+            or any(dom in urls for dom in ("mail.google.com", "outlook.live.com", "outlook.office.com", "mail.proton.me", "mail.yahoo.com"))
+        ):
+            existing_email_id = str(r["id"])
+            break
+
+    if existing_email_id is not None:
+        pid = existing_email_id
+    else:
+        pid = "pf_default_gmail"
+        if conn.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone():
+            pid = f"pf_{os.urandom(6).hex()}"
+        udd = config.PROFILES_DIR / pid
+        udd.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ts = now()
+        next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
+        # Use Zero-Noise Pure Native fingerprint preset ("ai_web") so Google Account login stays friction-free
+        fp = _build_starter_fingerprint_bundle("ai_web", ver_hint=_starter_chromium_version_hint())
+        conn.execute(
+            """
+            INSERT INTO profiles (
+              id, name, group_id, proxy_id, tags, remark, os, engine,
+              startup_page, startup_urls, social_platform,
+              account_username, account_password, totp_secret,
+              chromium_platform, chromium_user_agent, chromium_webgl,
+              chromium_screen, browser_window_size, browser_language, browser_timezone, locale_auto,
+              chromium_hardware_concurrency, chromium_device_memory,
+              chromium_canvas_noise, chromium_audio_noise, webrtc_policy, geolocation,
+              sort_order, user_data_dir, status, created_at, updated_at
+            ) VALUES (
+              ?, ?, NULL, NULL, ?, ?, 'native', 'chromium',
+              'custom', ?, 'gmail',
+              '', '', '',
+              ?, ?, ?,
+              ?, ?, ?, ?, 1,
+              ?, ?,
+              ?, ?, ?, ?,
+              ?, ?, 'ready', ?, ?
+            )
+            """,
+            (
+                pid,
+                DEFAULT_EMAIL_WINDOW_NAME,
+                json.dumps(["接码邮箱", "自动验证码"], ensure_ascii=False),
+                "默认接码邮箱窗口（未填账号密码），登录您自己的 Gmail 后可被其他窗口绑定并自动读取邮件验证码",
+                json.dumps(["https://mail.google.com/"], ensure_ascii=False),
+                fp["chromium_platform"],
+                fp["chromium_user_agent"],
+                fp["chromium_webgl"],
+                fp["chromium_screen"],
+                fp["browser_window_size"],
+                fp["browser_language"],
+                fp["browser_timezone"],
+                fp["chromium_hardware_concurrency"],
+                fp["chromium_device_memory"],
+                fp["chromium_canvas_noise"],
+                fp["chromium_audio_noise"],
+                fp["webrtc_policy"],
+                fp["geolocation"],
+                next_ord,
+                str(udd),
+                ts,
+                ts,
+            ),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO profile_modules(profile_id, module) VALUES (?, 'social')",
+            (pid,),
+        )
+
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES ('default_email_window_v1', ?)",
+        (json.dumps(True),),
+    )
+    return pid
+
+
 def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = False) -> int:
     """One-time seed of ready-to-use window templates per module (social / ai_web / ecommerce).
 
@@ -1032,6 +1218,7 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
     max_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM profiles").fetchone()[0])
     ts = now()
     inserted = 0
+    ver_hint = _starter_chromium_version_hint()
 
     plan: list[tuple[str, tuple[dict[str, Any], ...]]] = [
         ("social", DEFAULT_STARTER_SOCIAL_PROFILES),
@@ -1050,15 +1237,19 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
             udd = config.PROFILES_DIR / pid
             udd.mkdir(mode=0o700, parents=True, exist_ok=True)
             max_ord += 1
+            fp = _build_starter_fingerprint_bundle(mod_key, ver_hint=ver_hint, platform_key=plat)
             conn.execute(
                 """
                 INSERT INTO profiles (
                   id, name, group_id, proxy_id, tags, remark, os, engine,
                   startup_page, startup_urls, social_platform,
-                  chromium_canvas_noise, chromium_audio_noise,
+                  chromium_platform, chromium_user_agent, chromium_webgl,
+                  chromium_screen, browser_window_size, browser_language, browser_timezone, locale_auto,
+                  chromium_hardware_concurrency, chromium_device_memory,
+                  chromium_canvas_noise, chromium_audio_noise, webrtc_policy, geolocation,
                   store_guard_enabled, sort_order,
                   user_data_dir, status, created_at, updated_at
-                ) VALUES (?, ?, NULL, NULL, ?, ?, 'native', 'chromium', 'custom', ?, ?, 1, 1, ?, ?, ?, 'ready', ?, ?)
+                ) VALUES (?, ?, NULL, NULL, ?, ?, 'native', 'chromium', 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
                 """,
                 (
                     pid,
@@ -1067,6 +1258,19 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
                     item.get("remark") or "",
                     json.dumps([item["startup_url"]], ensure_ascii=False),
                     plat,
+                    fp["chromium_platform"],
+                    fp["chromium_user_agent"],
+                    fp["chromium_webgl"],
+                    fp["chromium_screen"],
+                    fp["browser_window_size"],
+                    fp["browser_language"],
+                    fp["browser_timezone"],
+                    fp["chromium_hardware_concurrency"],
+                    fp["chromium_device_memory"],
+                    fp["chromium_canvas_noise"],
+                    fp["chromium_audio_noise"],
+                    fp["webrtc_policy"],
+                    fp["geolocation"],
                     1 if mod_key == "ecommerce" else 0,
                     max_ord,
                     str(udd),
@@ -1168,6 +1372,7 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
     }
 
     inserted = 0
+    ver_hint = _starter_chromium_version_hint()
     for item in DEFAULT_STARTER_SOCIAL_PROFILES:
         plat = item["social_platform"]
         if plat in existing_platforms or item["name"] in existing_names:
@@ -1178,14 +1383,18 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
         gid = group_by_name.get(item["group_name"])
         udd = config.PROFILES_DIR / pid
         udd.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fp = _build_starter_fingerprint_bundle("social", ver_hint=ver_hint)
         conn.execute(
             """
             INSERT INTO profiles (
               id, name, group_id, proxy_id, tags, remark, os, engine,
               startup_page, startup_urls, social_platform,
-              chromium_canvas_noise, chromium_audio_noise,
+              chromium_platform, chromium_user_agent, chromium_webgl,
+              chromium_screen, browser_window_size, browser_language, browser_timezone, locale_auto,
+              chromium_hardware_concurrency, chromium_device_memory,
+              chromium_canvas_noise, chromium_audio_noise, webrtc_policy, geolocation,
               user_data_dir, status, created_at, updated_at
-            ) VALUES (?, ?, ?, NULL, ?, ?, 'native', 'chromium', 'custom', ?, ?, 1, 1, ?, 'ready', ?, ?)
+            ) VALUES (?, ?, ?, NULL, ?, ?, 'native', 'chromium', 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
             """,
             (
                 pid,
@@ -1195,6 +1404,19 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
                 item["remark"],
                 json.dumps([item["startup_url"]], ensure_ascii=False),
                 plat,
+                fp["chromium_platform"],
+                fp["chromium_user_agent"],
+                fp["chromium_webgl"],
+                fp["chromium_screen"],
+                fp["browser_window_size"],
+                fp["browser_language"],
+                fp["browser_timezone"],
+                fp["chromium_hardware_concurrency"],
+                fp["chromium_device_memory"],
+                fp["chromium_canvas_noise"],
+                fp["chromium_audio_noise"],
+                fp["webrtc_policy"],
+                fp["geolocation"],
                 str(udd),
                 ts,
                 ts,
@@ -1207,6 +1429,92 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
         (json.dumps(True),),
     )
     return inserted
+
+
+def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bool = False) -> int:
+    """One-time upgrade for pre-existing blank starter profiles (`pf_starter_*`, `pf_default_scraper`).
+
+    Only touches starter windows whose hardware fingerprint fields are still completely empty,
+    preserving any bound proxy's language/timezone and never altering user-customized profiles.
+    """
+    if not force and (
+        os.getenv("MOLTSKIN_DISABLE_STARTER_GROUPS") == "1"
+        or "PYTEST_CURRENT_TEST" in os.environ
+    ):
+        return 0
+    done = conn.execute("SELECT value FROM settings WHERE key='starter_fingerprints_backfill_v1'").fetchone()
+    if done and not force:
+        return 0
+
+    rows = conn.execute(
+        """
+        SELECT p.id, p.proxy_id, p.social_platform, p.browser_language, p.browser_timezone,
+               COALESCE(pm.module, '') AS mod
+        FROM profiles p
+        LEFT JOIN profile_modules pm ON pm.profile_id = p.id
+        WHERE (p.id LIKE 'pf_starter_%' OR p.id = 'pf_default_scraper')
+          AND p.engine = 'chromium'
+          AND COALESCE(p.chromium_platform, '') = ''
+          AND COALESCE(p.chromium_webgl, '') = ''
+          AND COALESCE(p.chromium_screen, '') = ''
+        """
+    ).fetchall()
+
+    updated = 0
+    if rows:
+        ver_hint = _starter_chromium_version_hint()
+        ts = now()
+        for r in rows:
+            mods = parse_profile_modules(r["mod"])
+            mod_key = "ai_web" if ("ai_web" in mods or str(r["id"]).startswith("pf_starter_ai_")) else (
+                "ecommerce" if "ecommerce" in mods else ("scraper" if "scraper" in mods else "social")
+            )
+            plat_hint = str(r["social_platform"] or "").split(",")[0].strip().lower()
+            fp = _build_starter_fingerprint_bundle(mod_key, ver_hint=ver_hint, platform_key=plat_hint)
+            lang = r["browser_language"] if (r["proxy_id"] and r["browser_language"]) else fp["browser_language"]
+            tz = r["browser_timezone"] if (r["proxy_id"] and r["browser_timezone"]) else fp["browser_timezone"]
+            conn.execute(
+                """
+                UPDATE profiles
+                   SET chromium_platform = ?,
+                       chromium_user_agent = ?,
+                       chromium_webgl = ?,
+                       chromium_screen = ?,
+                       browser_window_size = ?,
+                       browser_language = ?,
+                       browser_timezone = ?,
+                       chromium_hardware_concurrency = ?,
+                       chromium_device_memory = ?,
+                       chromium_canvas_noise = ?,
+                       chromium_audio_noise = ?,
+                       webrtc_policy = CASE WHEN webrtc_policy = 'standard' THEN 'proxy' ELSE webrtc_policy END,
+                       geolocation = CASE WHEN geolocation = 'standard' THEN 'auto' ELSE geolocation END,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    fp["chromium_platform"],
+                    fp["chromium_user_agent"],
+                    fp["chromium_webgl"],
+                    fp["chromium_screen"],
+                    fp["browser_window_size"],
+                    lang,
+                    tz,
+                    fp["chromium_hardware_concurrency"],
+                    fp["chromium_device_memory"],
+                    fp["chromium_canvas_noise"],
+                    fp["chromium_audio_noise"],
+                    ts,
+                    r["id"],
+                ),
+            )
+            updated += 1
+
+    conn.execute(
+        "INSERT OR REPLACE INTO settings(key, value) VALUES ('starter_fingerprints_backfill_v1', ?)",
+        (json.dumps(True),),
+    )
+    return updated
 
 
 def clear_legacy_starter_totp(conn: sqlite3.Connection) -> int:
@@ -1293,7 +1601,14 @@ def _migrate_trashed_profiles_to_chromium(conn: sqlite3.Connection) -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """给旧库补齐后加的列并平滑迁移到纯 Chromium 单内核，保持升级不丢数据。"""
     proxy_columns = {row["name"] for row in conn.execute("PRAGMA table_info(proxies)")}
-    for name, ddl in (("latitude", "REAL"), ("longitude", "REAL")):
+    for name, ddl in (
+        ("latitude", "REAL"),
+        ("longitude", "REAL"),
+        ("isp_org", "TEXT"),
+        ("ip_type", "TEXT"),
+        ("purity_score", "INTEGER"),
+        ("usage_label", "TEXT"),
+    ):
         if proxy_columns and name not in proxy_columns:
             conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")
 
@@ -1354,6 +1669,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "store_guard_enabled": "INTEGER NOT NULL DEFAULT 0 CHECK (store_guard_enabled IN (0,1))",
         "bound_exit_ip": "TEXT NOT NULL DEFAULT ''",
         "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "email_profile_id": "TEXT REFERENCES profiles(id) ON DELETE SET NULL",
+        "sms_phone": "TEXT NOT NULL DEFAULT ''",
     }
     for name, ddl in additions.items():
         if name not in columns:
@@ -1431,6 +1748,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                   account_username TEXT NOT NULL DEFAULT '',
                   account_password TEXT NOT NULL DEFAULT '',
                   totp_secret      TEXT NOT NULL DEFAULT '',
+                  email_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+                  sms_phone        TEXT NOT NULL DEFAULT '',
                   cookie_robot_warmed_at TEXT,
                   pinned_resident  INTEGER NOT NULL DEFAULT 0 CHECK (pinned_resident IN (0,1)),
                   hibernated_tabs  TEXT NOT NULL DEFAULT '[]',
@@ -1566,6 +1885,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if ecom_lst_cols and name not in ecom_lst_cols:
             conn.execute(f"ALTER TABLE ecommerce_listing_monitors ADD COLUMN {name} {ddl}")
+
+    cal_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ops_calendar_tasks)")}
+    if cal_cols and "publish_mode" not in cal_cols:
+        conn.execute("ALTER TABLE ops_calendar_tasks ADD COLUMN publish_mode TEXT NOT NULL DEFAULT 'auto'")
+    if cal_cols and "evidence_screenshot" not in cal_cols:
+        conn.execute("ALTER TABLE ops_calendar_tasks ADD COLUMN evidence_screenshot TEXT NOT NULL DEFAULT ''")
 
     if "locale_auto" not in columns:
         # Preserve manual overrides on pre-existing profiles whose timezone was set without matching their proxy.

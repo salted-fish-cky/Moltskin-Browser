@@ -77,7 +77,10 @@ def test_profile_model_and_export_field_sets_match(api):
     assert write_only.isdisjoint(profile)
 
     exported = api.get("/api/v1/export/profiles").raise_for_status().json()["profiles"][0]
-    vault_only = {"social_platform", "social_platforms", "social_custom_platforms", "account_username"}
+    vault_only = {
+        "social_platform", "social_platforms", "social_custom_platforms",
+        "account_username", "email_profile_id", "sms_phone",
+    }
     assert (exportable - vault_only) <= set(exported)
     assert (write_only | vault_only).isdisjoint(exported)
 

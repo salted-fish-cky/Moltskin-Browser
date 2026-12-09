@@ -1,3 +1,4 @@
+# ruff: noqa: F401
 """Multi-Platform Site CLI orchestrator & public facade (`moltskin-browser site`).
 
 This module is intentionally kept thin (~380 lines). The underlying implementation is

@@ -10,6 +10,7 @@ encrypted credentials, extensions, and AI memories.
 from __future__ import annotations
 
 import hashlib
+from html import unescape as html_unescape
 import os
 from pathlib import Path
 import platform
@@ -20,15 +21,19 @@ import sys
 import threading
 import time
 from typing import Any
+from xml.etree import ElementTree as ET
 
 import httpx
 
 from moltskin import __version__
 from . import config, launcher
 
+GITHUB_REPO = "yushui2022/Moltskin-Browser"
+GITHUB_RELEASES_WEB = f"https://github.com/{GITHUB_REPO}/releases"
+GITHUB_RELEASES_ATOM = f"https://github.com/{GITHUB_REPO}/releases.atom"
 GITHUB_RELEASES_API = os.environ.get(
     "MOLTSKIN_UPDATE_API_URL",
-    "https://api.github.com/repos/yushui2022/Moltskin/releases?per_page=10",
+    f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10",
 )
 EXPECTED_APPLE_TEAM_ID = "XB63DYMB2Y"
 
@@ -193,18 +198,97 @@ class UpdateManager:
                 "job": dict(self._job),
             }
 
+    def _fetch_releases_via_web_fallback(self, client: httpx.Client) -> list[dict[str, Any]]:
+        """Zero-rate-limit fallback using GitHub's public Atom feed + expanded_assets HTML."""
+        headers = {"User-Agent": f"Moltskin-Updater/{__version__}"}
+        atom_resp = client.get(GITHUB_RELEASES_ATOM, headers={**headers, "Accept": "application/atom+xml, application/xml"})
+        atom_resp.raise_for_status()
+        root = ET.fromstring(atom_resp.content)
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+        releases: list[dict[str, Any]] = []
+        for entry in root.findall("a:entry", ns):
+            link_el = entry.find("a:link", ns)
+            href = (link_el.attrib.get("href") or "").strip() if link_el is not None else ""
+            tag = href.rsplit("/tag/", 1)[-1].strip() if "/tag/" in href else ""
+            if not tag:
+                id_text = (entry.findtext("a:id", "", ns) or "").strip()
+                tag = id_text.rsplit("/", 1)[-1]
+            if not tag:
+                continue
+            title = (entry.findtext("a:title", "", ns) or tag).strip()
+            updated = (entry.findtext("a:updated", "", ns) or "").strip()
+            raw_html = entry.findtext("a:content", "", ns) or ""
+            plain = re.sub(r"<[^>]+>", "\n", html_unescape(raw_html))
+            releases.append(
+                {
+                    "tag_name": tag,
+                    "name": title,
+                    "draft": False,
+                    "html_url": href or f"{GITHUB_RELEASES_WEB}/tag/{tag}",
+                    "published_at": updated,
+                    "body": plain.strip(),
+                    "assets": [],
+                }
+            )
+        if not releases:
+            return []
+
+        # Resolve downloadable assets for the newest release tag via expanded_assets (zero API rate limit)
+        best = max(releases, key=lambda r: parse_version_key(str(r.get("tag_name") or "").lstrip("vV")))
+        best_tag = str(best.get("tag_name") or "").strip()
+        try:
+            ea_url = f"{GITHUB_RELEASES_WEB}/expanded_assets/{best_tag}"
+            ea_resp = client.get(ea_url, headers=headers)
+            if ea_resp.status_code == 200:
+                seen_paths: set[str] = set()
+                assets: list[dict[str, Any]] = []
+                for m in re.finditer(r'href="(/' + re.escape(GITHUB_REPO) + r'/releases/download/[^"]+)"', ea_resp.text):
+                    rel_path = html_unescape(m.group(1))
+                    if rel_path in seen_paths:
+                        continue
+                    seen_paths.add(rel_path)
+                    fname = rel_path.rsplit("/", 1)[-1]
+                    assets.append(
+                        {
+                            "name": fname,
+                            "browser_download_url": f"https://github.com{rel_path}",
+                            "size": 0,
+                        }
+                    )
+                best["assets"] = assets
+        except Exception:  # noqa: BLE001
+            pass
+        return releases
+
     def check_for_updates(self, *, api_url: str | None = None) -> dict[str, Any]:
         url = api_url or os.environ.get("MOLTSKIN_UPDATE_API_URL") or GITHUB_RELEASES_API
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": f"Moltskin-Updater/{__version__}",
         }
-        with httpx.Client(timeout=12.0, follow_redirects=True) as client:
-            resp = client.get(url, headers=headers)
-            resp.raise_for_status()
-            payload = resp.json()
+        gh_token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+        if gh_token:
+            headers["Authorization"] = f"Bearer {gh_token}"
 
-        releases = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
+        releases: list[dict[str, Any]] = []
+        with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+            api_err: Exception | None = None
+            try:
+                resp = client.get(url, headers=headers)
+                resp.raise_for_status()
+                payload = resp.json()
+                releases = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
+            except Exception as exc:  # noqa: BLE001
+                api_err = exc
+            if not releases and not api_url:
+                try:
+                    releases = self._fetch_releases_via_web_fallback(client)
+                except Exception:  # noqa: BLE001
+                    if api_err is not None:
+                        raise api_err
+                    raise
+            elif not releases and api_err is not None:
+                raise api_err
         cur_key = parse_version_key(__version__)
 
         best_rel: dict[str, Any] | None = None
@@ -235,7 +319,7 @@ class UpdateManager:
                 "has_update": False,
                 "release_name": "",
                 "published_at": "",
-                "html_url": "https://github.com/yushui2022/Moltskin/releases",
+                "html_url": GITHUB_RELEASES_WEB,
                 "download_url": "",
                 "sha256_url": "",
                 "asset_name": "",
@@ -268,7 +352,7 @@ class UpdateManager:
             "has_update": has_update,
             "release_name": str(target_rel.get("name") or raw_tag),
             "published_at": str(target_rel.get("published_at") or ""),
-            "html_url": str(target_rel.get("html_url") or "https://github.com/yushui2022/Moltskin/releases"),
+            "html_url": str(target_rel.get("html_url") or GITHUB_RELEASES_WEB),
             "download_url": str(asset.get("browser_download_url") or "") if asset else "",
             "sha256_url": str(sha_asset.get("browser_download_url") or "") if sha_asset else "",
             "asset_name": str(asset.get("name") or "") if asset else "",
@@ -338,7 +422,7 @@ class UpdateManager:
             downloaded = 0
             total = int(info.get("asset_size") or 0)
 
-            with httpx.Client(timeout=httpx.Timeout(20.0, read=60.0), follow_redirects=True) as client:
+            with httpx.Client(timeout=httpx.Timeout(25.0, read=120.0), follow_redirects=True) as client:
                 with client.stream("GET", str(info["download_url"]), headers=headers) as resp:
                     resp.raise_for_status()
                     cl = int(resp.headers.get("content-length") or 0)
@@ -478,7 +562,10 @@ sleep 0.8
 /usr/bin/pkill -TERM -f "$TARGET/Contents/MacOS/Moltskin" 2>/dev/null || true
 /usr/bin/pkill -TERM -f "$PANEL_CACHE/Contents/MacOS/" 2>/dev/null || true
 kill -TERM "$DAEMON_PID" 2>/dev/null || true
-sleep 1.2
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  kill -0 "$DAEMON_PID" 2>/dev/null || break
+  sleep 0.4
+done
 
 rm -rf "$TMP_APP"
 if /usr/bin/ditto "$MNT/Moltskin.app" "$TMP_APP"; then

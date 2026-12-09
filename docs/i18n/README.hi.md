@@ -7,7 +7,7 @@
 ### नेटिव एंटी-डिटेक्ट फ़िंगरप्रिंट ब्राउज़र · लोकल-फ़र्स्ट मल्टी-विंडो AI स्टूडियो
 
 <p dir="ltr">
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.13.0--beta-2563eb?style=flat-square" alt="Release v0.13.0-beta"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.14.0--beta-2563eb?style=flat-square" alt="Release v0.14.0-beta"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Platform">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
@@ -60,8 +60,8 @@
 
 ## त्वरित शुरुआत
 
-- **macOS Apple Silicon (Apple नोटराइज़्ड `.dmg`)**: [`Moltskin-0.13.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg) डाउनलोड करें, `Applications` में ड्रैग करें और सेटिंग्स में **हिन्दी** चुनें।
-- **Windows 10 / 11 x64 (पोर्टेबल `.zip`)**: [`Moltskin-0.13.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Setup-x64.exe) / [`Moltskin-0.13.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Windows-x64.zip) अनज़िप करें और `Moltskin.exe` चलाएँ।
+- **macOS Apple Silicon (Apple नोटराइज़्ड `.dmg`)**: [`Moltskin-0.14.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg) डाउनलोड करें, `Applications` में ड्रैग करें और सेटिंग्स में **हिन्दी** चुनें।
+- **Windows 10 / 11 x64 (पोर्टेबल `.zip`)**: [`Moltskin-0.14.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Setup-x64.exe) / [`Moltskin-0.14.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Windows-x64.zip) अनज़िप करें और `Moltskin.exe` चलाएँ।
 - **सोर्स कोड से चलाना और आर्किटेक्चर / MCP दस्तावेज़**: [README.md](../../README.md) और [docs/API.md](../API.md) देखें।
 
 ## लाइसेंस और अस्वीकरण

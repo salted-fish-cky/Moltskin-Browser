@@ -10,6 +10,10 @@ const SOCIAL_META = {
   linkedin: { label: "LinkedIn", icon: "linkedin", color: "#0A66C2", url: "https://www.linkedin.com/feed/" },
   telegram: { label: "Telegram", icon: "telegram", color: "#26A5E4", url: "https://web.telegram.org/" },
   pinterest: { label: "Pinterest", icon: "pinterest", color: "#BD081C", url: "https://www.pinterest.com/" },
+  xiaohongshu: { label: "小红书", icon: "xiaohongshu", color: "#FF2442", url: "https://www.xiaohongshu.com/explore" },
+  douyin: { label: "抖音", icon: "tiktok", color: "#111827", url: "https://www.douyin.com/" },
+  bilibili: { label: "B站", icon: "bilibili", color: "#00A1D6", url: "https://www.bilibili.com/" },
+  threads: { label: "Threads", icon: "threads", color: "#111827", url: "https://www.threads.net/" },
   amazon: { label: "Amazon", icon: "amazon", color: "#232F3E", url: "https://sellercentral.amazon.com/" },
   tiktok_shop: { label: "TikTok Shop", icon: "tiktok", color: "#0f172a", url: "https://seller-us.tiktok.com/" },
   shopify: { label: "Shopify", icon: "shopify", color: "#5E8E3E", url: "https://admin.shopify.com/" },
@@ -149,6 +153,27 @@ function agentControlBadge(p) {
   return `<span class="ag-ctrl-tag ${active ? "is-active" : "is-idle"}" style="--ag-c:${m.color}" title="${esc(tip)}">${active ? `<span class="ag-ctrl-pulse" aria-hidden="true"></span>` : ""}${m.svg}<span>${esc(m.label)}</span><span class="ag-ctrl-time">· ${esc(timeText)}</span></span>`;
 }
 
+function formatBoundEmailBadgeLabel(p) {
+  const ep = (state.profiles || []).find((x) => x.id === p?.email_profile_id);
+  const rawName = String(ep?.name || p?.email_profile_name || "").trim();
+  let prefix = rawName
+    .replace(/[\s·\-_]*(?:接码)?邮箱(?:窗口|窗)?(\s*\d+)?$/i, "$1")
+    .trim();
+  if (!prefix) {
+    const platKey = (typeof parseProfilePlatforms === "function" && ep ? parseProfilePlatforms(ep)[0] : "") || "";
+    prefix = String(SOCIAL_META[platKey]?.label || "默认").replace(/邮箱$/i, "").trim() || "默认";
+  }
+  if (prefix.length > 14) prefix = prefix.slice(0, 13) + "…";
+  return `${prefix}邮箱窗口绑定`;
+}
+
+function formatBoundSmsBadgeLabel(p) {
+  const raw = String(p?.sms_phone || "").trim();
+  const digits = raw.replace(/\D+/g, "");
+  const tail = digits.length > 4 ? `尾号${digits.slice(-4)}` : (raw || "自有");
+  return `${tail}手机绑定`;
+}
+
 function socialRowBadges(p) {
   const parts = [];
   const plats = parseProfilePlatforms(p);
@@ -182,6 +207,17 @@ function socialRowBadges(p) {
   }
   if (p.has_totp) {
     parts.push(`<button type="button" class="mini-act" data-action="copy-totp" data-id="${p.id}" title="点击复制当前 6 位 2FA 动态验证码">2FA</button>`);
+  }
+  if (p.email_profile_id) {
+    const ep = (state.profiles || []).find((x) => x.id === p.email_profile_id);
+    const epName = ep?.name || p.email_profile_name || "邮箱窗口";
+    const epUser = ep?.account_username ? ` (${ep.account_username})` : "";
+    const badgeLabel = formatBoundEmailBadgeLabel(p);
+    parts.push(`<button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}" title="${esc(`已绑定「${epName}${epUser}」· 点击读取验证码或更换绑定`)}">${esc(badgeLabel)}</button>`);
+  }
+  if (p.sms_phone) {
+    const smsLabel = formatBoundSmsBadgeLabel(p);
+    parts.push(`<button type="button" class="mini-act" data-action="bound-sms-menu" data-id="${p.id}" title="${esc(`已绑定接码手机号 ${p.sms_phone} · 点击读取短信验证码或配置网关`)}">${esc(smsLabel)}</button>`);
   }
   return parts.join("");
 }
@@ -601,6 +637,305 @@ async function autofillProfileLogin(id) {
     }
   } catch (err) { toast(err.message, true); }
 }
+
+const EMAIL_PLAT_KEYS = new Set(["gmail", "outlook", "protonmail", "yahoo", "email"]);
+const WEBMAIL_URL_RE = /(mail\.google\.com|outlook\.live\.com|outlook\.office|mail\.proton\.me|mail\.yahoo\.com|mail\.163\.com|mail\.126\.com|mail\.qq\.com|wx\.mail\.qq\.com|qiye\.aliyun\.com|mail\.zoho\.com|fastmail\.com)/i;
+
+function isEmailCandidateProfile(p) {
+  if (!p) return false;
+  if (/^cli[-_\s]/i.test(String(p.name || ""))) return false;
+  const plats = parseProfilePlatforms(p);
+  if (plats.some((k) => EMAIL_PLAT_KEYS.has(k))) return true;
+  const urls = Array.isArray(p.startup_urls) ? p.startup_urls.join(" ") : "";
+  if (urls && WEBMAIL_URL_RE.test(urls)) return true;
+  return false;
+}
+
+window.buildEmailProfileOptionsHtml = function buildEmailProfileOptionsHtml(excludeId = "", selectedId = "") {
+  const emailWins = (state.profiles || [])
+    .filter((p) => p.id !== excludeId && isEmailCandidateProfile(p))
+    .map((p) => {
+      const seq = typeof profileSeq === "function" ? profileSeq(p.id) : "";
+      const acct = p.account_username ? ` (${p.account_username})` : (!p.has_account_password ? "（待登录邮箱）" : "");
+      const label = `${seq ? "#" + seq + " " : ""}${p.name}${acct}`;
+      return `<option value="${esc(p.id)}" ${p.id === selectedId ? "selected" : ""}>${esc(label)}</option>`;
+    });
+
+  const chunks = [`<option value="">不绑定接码邮箱窗口</option>`];
+  if (emailWins.length) {
+    chunks.push(...emailWins);
+  } else {
+    chunks.push(`<option value="" disabled>暂无邮箱窗口（请先点击「+ 新建邮箱窗口」创建 Gmail / Outlook / 企业邮箱窗）</option>`);
+  }
+  return chunks.join("");
+};
+
+window.autofillProfileEmailOtp = async function autofillProfileEmailOtp(id) {
+  if (!id) return;
+  try {
+    toast("正在从绑定的邮箱窗口读取最新验证码…");
+    const res = await api(`/profiles/${encodeURIComponent(id)}/autofill-email-otp`, {
+      method: "POST",
+      body: JSON.stringify({ submit: false, timeout_sec: 14 }),
+    });
+    try { await navigator.clipboard.writeText(res.code); } catch (_) {}
+    if (res.filled) {
+      toast(`已从「${res.email_profile_name}」读取验证码 ${res.code} 并自动填入（已同步复制）`);
+    } else {
+      toast(`已从「${res.email_profile_name}」读取验证码：${res.code}（已复制到剪贴板）`);
+    }
+    if (res.woke_email_window) {
+      await refresh({ silent: true }).catch(() => {});
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+window.openQuickEmailBindModal = function openQuickEmailBindModal(id) {
+  const p = (state.profiles || []).find((x) => x.id === id);
+  if (!p) return;
+  if ($("qebTargetProfileId")) $("qebTargetProfileId").value = p.id;
+  if ($("qebTargetLabel")) {
+    const seq = typeof profileSeq === "function" ? profileSeq(p.id) : "";
+    $("qebTargetLabel").textContent = `目标窗口：${seq ? "#" + seq + " " : ""}${p.name}`;
+  }
+  if ($("qebEmailProfile")) {
+    $("qebEmailProfile").innerHTML = window.buildEmailProfileOptionsHtml(p.id, p.email_profile_id || "");
+    $("qebEmailProfile").value = p.email_profile_id || "";
+  }
+  openModal("quickEmailBindMask");
+};
+
+$("quickEmailBindForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tid = $("qebTargetProfileId")?.value;
+  if (!tid) return;
+  const emailPid = $("qebEmailProfile")?.value || null;
+  try {
+    const saved = await api(`/profiles/${encodeURIComponent(tid)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ email_profile_id: emailPid }),
+    });
+    state.profiles = state.profiles.map((p) => (p.id === saved.id ? saved : p));
+    closeModal("quickEmailBindMask");
+    renderList();
+    toast(emailPid ? `已绑定接码邮箱窗口「${saved.email_profile_name || "邮箱窗口"}」` : "已解除接码邮箱窗口绑定");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+async function startNewEmailWindowFlow() {
+  closeModal("quickEmailBindMask");
+  closeModal("profileMask");
+  await openProfileModal(null, { section: "profileSocial", autoPreset: true });
+  if (typeof readModuleCheckboxes === "function" && typeof renderModuleCheckboxes === "function" && !readModuleCheckboxes("fModule").length) {
+    renderModuleCheckboxes("fModule", ["social"]);
+  }
+  const gmailBtn = document.querySelector('#fSocialPlatformsGrid [data-plat="gmail"]');
+  if (gmailBtn && !gmailBtn.classList.contains("active")) gmailBtn.click();
+  if ($("fName") && !$("fName").value.trim()) {
+    const taken = new Set((state.profiles || []).map((p) => String(p.name || "").trim()));
+    let candidate = "Gmail · 接码邮箱窗";
+    let idx = 2;
+    while (taken.has(candidate)) {
+      candidate = `Gmail · 接码邮箱窗 ${idx++}`;
+    }
+    $("fName").value = candidate;
+  }
+}
+
+$("qebNewEmailWinBtn")?.addEventListener("click", startNewEmailWindowFlow);
+$("fNewEmailWinBtn")?.addEventListener("click", startNewEmailWindowFlow);
+
+/* 企业自有短信 API / Webhook 接码配置与手动读码 */
+window.autofillProfileSmsOtp = async function autofillProfileSmsOtp(id) {
+  if (!id) return;
+  try {
+    toast("正在读取绑定的手机短信验证码…");
+    const res = await api(`/profiles/${encodeURIComponent(id)}/autofill-sms-otp`, {
+      method: "POST",
+      body: JSON.stringify({ submit: false, timeout_sec: 10 }),
+    });
+    try { await navigator.clipboard.writeText(res.code); } catch (_) {}
+    if (res.filled) {
+      toast(`已读取手机号 ${res.sms_phone} 验证码 ${res.code} 并自动填入（已同步复制）`);
+    } else {
+      toast(`已读取手机号 ${res.sms_phone} 验证码：${res.code}（已复制到剪贴板）`);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+function syncSmsGatewayModeVis() {
+  const mode = $("sgMode")?.value || "webhook";
+  if ($("sgWebhookBox")) $("sgWebhookBox").hidden = mode !== "webhook";
+  if ($("sgCustomApiBox")) $("sgCustomApiBox").hidden = mode !== "custom_api";
+  if ($("sgTwilioBox")) $("sgTwilioBox").hidden = mode !== "twilio";
+  if ($("sgTestBtn")) {
+    $("sgTestBtn").textContent = mode === "webhook" ? "模拟收码自检" : "测试接口拉取";
+  }
+}
+
+async function refreshSmsRecentList(filterPhone = "") {
+  const box = $("sgRecentList");
+  if (!box) return;
+  try {
+    const q = filterPhone ? `?phone=${encodeURIComponent(filterPhone)}&limit=6` : "?limit=6";
+    const data = await api(`/sms-inbox/messages${q}`);
+    const items = Array.isArray(data?.items) ? data.items : [];
+    if (!items.length) {
+      box.innerHTML = `<div class="muted" style="font-size:12px;padding:8px 10px;border:1px dashed var(--border);border-radius:var(--r-sm)">暂无短信记录。可在上方复制 Webhook 地址配置转发器，或点击「模拟收码自检」验证自动识别链路。</div>`;
+      return;
+    }
+    box.innerHTML = items.map((m) => {
+      const tStr = String(m.received_at || "").replace("T", " ").slice(5, 19);
+      const codePill = m.code
+        ? `<span class="ops-badge ok mono" style="flex:none">验证码 ${esc(m.code)}</span>`
+        : `<span class="ops-badge" style="flex:none">无验证码</span>`;
+      const phoneLabel = m.phone || "未指定号码";
+      return `<div style="padding:7px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--panel-2);display:flex;flex-direction:column;gap:3px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px">
+          <span class="mono" style="font-weight:600">${esc(phoneLabel)}</span>
+          <div style="display:flex;align-items:center;gap:6px"><span class="muted">${esc(tStr)}</span>${codePill}</div>
+        </div>
+        <div class="muted" style="font-size:12px;word-break:break-all">${esc(String(m.body || "").slice(0, 140))}</div>
+      </div>`;
+    }).join("");
+  } catch (err) {
+    box.innerHTML = `<div class="muted" style="font-size:12px">${esc(err.message)}</div>`;
+  }
+}
+
+function collectSmsGatewayPayload() {
+  const payload = {
+    mode: $("sgMode")?.value || "webhook",
+    api_url: ($("sgApiUrl")?.value || "").trim(),
+    api_header: ($("sgApiHeader")?.value || "Authorization").trim() || "Authorization",
+    twilio_sid: ($("sgTwilioSid")?.value || "").trim(),
+  };
+  const apiTok = ($("sgApiToken")?.value || "").trim();
+  if (apiTok) payload.api_token = apiTok;
+  const twTok = ($("sgTwilioToken")?.value || "").trim();
+  if (twTok) payload.twilio_token = twTok;
+  return payload;
+}
+
+window.openSmsGatewayModal = async function openSmsGatewayModal(targetProfileId = "") {
+  const p = targetProfileId ? (state.profiles || []).find((x) => x.id === targetProfileId) : null;
+  if ($("sgTargetProfileId")) $("sgTargetProfileId").value = p ? p.id : "";
+  if ($("sgProfileBindWrap")) $("sgProfileBindWrap").hidden = !p;
+  if (p) {
+    const seq = typeof profileSeq === "function" ? profileSeq(p.id) : "";
+    if ($("sgTargetProfileLabel")) {
+      $("sgTargetProfileLabel").textContent = `当前窗口绑定手机号（${seq ? "#" + seq + " " : ""}${p.name}）`;
+    }
+    if ($("sgProfilePhone")) $("sgProfilePhone").value = p.sms_phone || "";
+  }
+  try {
+    const cfg = await api("/sms-inbox/config");
+    if ($("sgMode")) $("sgMode").value = cfg.mode || "webhook";
+    if ($("sgWebhookUrl")) $("sgWebhookUrl").value = cfg.webhook_url || "";
+    if ($("sgApiUrl")) $("sgApiUrl").value = cfg.api_url || "";
+    if ($("sgApiHeader")) $("sgApiHeader").value = cfg.api_header || "Authorization";
+    if ($("sgApiToken")) {
+      $("sgApiToken").value = "";
+      $("sgApiToken").placeholder = cfg.has_api_token ? "已加密保存密钥（留空不修改）" : "可选，填入 Bearer / API Key";
+    }
+    if ($("sgTwilioSid")) $("sgTwilioSid").value = cfg.twilio_sid || "";
+    if ($("sgTwilioToken")) {
+      $("sgTwilioToken").value = "";
+      $("sgTwilioToken").placeholder = cfg.has_twilio_token ? "已加密保存 Token（留空不修改）" : "填入 Twilio Auth Token";
+    }
+    syncSmsGatewayModeVis();
+    const hintPhone = p?.sms_phone || ($("fSmsPhone")?.value || "").trim();
+    await refreshSmsRecentList(hintPhone);
+    openModal("smsGatewayMask");
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+$("sgMode")?.addEventListener("change", syncSmsGatewayModeVis);
+$("fSmsGatewayBtn")?.addEventListener("click", () => window.openSmsGatewayModal(""));
+
+$("sgCopyWebhookBtn")?.addEventListener("click", async () => {
+  const url = $("sgWebhookUrl")?.value || "";
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("已复制短信接收 Webhook 地址");
+  } catch (_) {
+    toast("复制失败，请手动选中复制", true);
+  }
+});
+
+$("sgRotateKeyBtn")?.addEventListener("click", async () => {
+  try {
+    const cfg = await api("/sms-inbox/rotate-secret", { method: "POST" });
+    if ($("sgWebhookUrl")) $("sgWebhookUrl").value = cfg.webhook_url || "";
+    toast("已重置 Webhook 密钥，请同步更新转发器地址");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("sgTestBtn")?.addEventListener("click", async () => {
+  const mode = $("sgMode")?.value || "webhook";
+  const tid = $("sgTargetProfileId")?.value || "";
+  const phone = (tid ? $("sgProfilePhone")?.value : $("fSmsPhone")?.value)?.trim() || "+14155550199";
+  try {
+    await api("/sms-inbox/config", { method: "PUT", body: JSON.stringify(collectSmsGatewayPayload()) });
+    const res = await api("/sms-inbox/test", {
+      method: "POST",
+      body: JSON.stringify({ action: mode === "webhook" ? "simulate" : "pull", phone }),
+    });
+    await refreshSmsRecentList(tid ? ($("sgProfilePhone")?.value || "").trim() : "");
+    if (mode === "webhook") {
+      toast(`模拟收码成功：已提取验证码 ${res.code || "618429"}`);
+    } else {
+      toast(`接口拉取成功（新增 ${res.ingested || 0} 条短信）`);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("sgClearMsgsBtn")?.addEventListener("click", async () => {
+  try {
+    await api("/sms-inbox/messages", { method: "DELETE" });
+    await refreshSmsRecentList("");
+    toast("已清空短信收件缓存");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("smsGatewayForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/sms-inbox/config", {
+      method: "PUT",
+      body: JSON.stringify(collectSmsGatewayPayload()),
+    });
+    const tid = $("sgTargetProfileId")?.value || "";
+    if (tid) {
+      const nextPhone = ($("sgProfilePhone")?.value || "").trim();
+      const saved = await api(`/profiles/${encodeURIComponent(tid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ sms_phone: nextPhone }),
+      });
+      state.profiles = state.profiles.map((p) => (p.id === saved.id ? saved : p));
+      renderList();
+    }
+    closeModal("smsGatewayMask");
+    toast("短信网关与号码配置已保存");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
 
 /* 窗口一键排列 */
 if ($("arrangeWinBtn")) $("arrangeWinBtn").onclick = (e) => {

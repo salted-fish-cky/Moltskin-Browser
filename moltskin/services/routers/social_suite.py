@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from ..core import (
     bookmarks_warmup,
@@ -219,6 +220,155 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
         _raise_cdp_error(exc)
     db.log("profile.autofill", profile_id, {"filled": res["filled_fields"]})
     return {"data": res}
+
+
+@router.post("/api/v1/profiles/{profile_id}/autofill-email-otp")
+def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None = None):
+    from ..core import email_otp, main as _main
+
+    _main.get_profile_row(profile_id)
+    body = payload or {}
+    try:
+        res = email_otp.autofill_email_otp_for_profile(
+            profile_id,
+            target_id=str(body.get("target_id") or ""),
+            submit=bool(body.get("submit", False)),
+            timeout_sec=float(body.get("timeout_sec") or 12.0),
+            fill_if_possible=bool(body.get("fill", True)),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "EMAIL_NOT_BOUND", "message": str(exc)}) from exc
+    except LookupError as exc:
+        raise HTTPException(404, detail={"code": "EMAIL_OTP_NOT_FOUND", "message": str(exc)}) from exc
+    except cdp.CDPError as exc:
+        _raise_cdp_error(exc)
+    return {"data": res}
+
+
+@router.post("/api/v1/profiles/{profile_id}/autofill-sms-otp")
+def autofill_profile_sms_otp(profile_id: str, payload: dict[str, Any] | None = None):
+    from ..core import main as _main, sms_otp
+
+    _main.get_profile_row(profile_id)
+    body = payload or {}
+    try:
+        res = sms_otp.autofill_sms_otp_for_profile(
+            profile_id,
+            target_id=str(body.get("target_id") or ""),
+            submit=bool(body.get("submit", False)),
+            timeout_sec=float(body.get("timeout_sec") or 10.0),
+            fill_if_possible=bool(body.get("fill", True)),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "SMS_NOT_BOUND", "message": str(exc)}) from exc
+    except LookupError as exc:
+        raise HTTPException(404, detail={"code": "SMS_OTP_NOT_FOUND", "message": str(exc)}) from exc
+    except cdp.CDPError as exc:
+        _raise_cdp_error(exc)
+    db.log("profile.sms_otp_autofill", profile_id, {"sms_phone": res.get("sms_phone"), "filled": res.get("filled")})
+    return {"data": res}
+
+
+def _request_base_url(request: Request) -> str:
+    scheme = request.url.scheme or "http"
+    host = request.headers.get("host") or "127.0.0.1:8765"
+    return f"{scheme}://{host}"
+
+
+@router.get("/api/v1/sms-inbox/config")
+def get_sms_inbox_config(request: Request):
+    from ..core import sms_otp
+
+    return {"data": sms_otp.get_public_gateway_config(base_url=_request_base_url(request))}
+
+
+@router.put("/api/v1/sms-inbox/config")
+def update_sms_inbox_config(payload: dict[str, Any], request: Request):
+    from ..core import sms_otp
+
+    try:
+        sms_otp.save_gateway_config(payload or {})
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SMS_CONFIG", "message": str(exc)}) from exc
+    return {"data": sms_otp.get_public_gateway_config(base_url=_request_base_url(request))}
+
+
+@router.post("/api/v1/sms-inbox/rotate-secret")
+def rotate_sms_inbox_secret(request: Request):
+    from ..core import sms_otp
+
+    return {"data": sms_otp.rotate_webhook_secret(base_url=_request_base_url(request))}
+
+
+@router.get("/api/v1/sms-inbox/messages")
+def list_sms_inbox_messages(phone: str = "", limit: int = 15):
+    from ..core import sms_otp
+
+    return {"data": {"items": sms_otp.list_recent_messages(phone=phone, limit=limit)}}
+
+
+@router.delete("/api/v1/sms-inbox/messages")
+def clear_sms_inbox_messages(phone: str = ""):
+    from ..core import sms_otp
+
+    return {"data": {"deleted": sms_otp.clear_messages(phone=phone)}}
+
+
+@router.post("/api/v1/sms-inbox/webhook")
+async def receive_sms_inbox_webhook(request: Request):
+    import json as _json
+    from ..core import sms_otp
+
+    raw = (await request.body())[:131_072]
+    merged: dict[str, Any] = {k: v for k, v in request.query_params.items() if k != "key"}
+    ctype = (request.headers.get("content-type") or "").lower()
+    if raw:
+        text = raw.decode("utf-8", errors="replace").strip()
+        if "application/x-www-form-urlencoded" in ctype or (text and not text.startswith("{") and "=" in text):
+            for fk, fvals in parse_qs(text, keep_blank_values=False).items():
+                if fvals:
+                    merged[fk] = fvals[0]
+        else:
+            try:
+                parsed = _json.loads(text)
+                if isinstance(parsed, dict):
+                    merged.update(parsed)
+            except _json.JSONDecodeError as exc:
+                raise HTTPException(400, detail={"code": "INVALID_PAYLOAD", "message": f"无法解析 JSON：{exc}"}) from exc
+
+    try:
+        msg = sms_otp.ingest_webhook_payload(merged, source="webhook")
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_SMS_PAYLOAD", "message": str(exc)}) from exc
+    return {"data": msg}
+
+
+@router.post("/api/v1/sms-inbox/test")
+def test_sms_inbox_gateway(payload: dict[str, Any] | None = None):
+    from ..core import sms_otp
+
+    body = payload or {}
+    action = str(body.get("action") or "simulate").strip().lower()
+    phone = str(body.get("phone") or "+14155550199").strip() or "+14155550199"
+    if action == "pull":
+        try:
+            res = sms_otp.pull_external_sms(phone, timeout_sec=6.0)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(422, detail={"code": "SMS_PULL_FAILED", "message": str(exc)}) from exc
+        return {"data": res}
+
+    sample_text = str(body.get("content") or "【Moltskin 联通自检】您的登录验证码为 618429，5分钟内有效。").strip()
+    msg = sms_otp.record_sms_message(
+        phone=phone,
+        sender="MoltskinTest",
+        body=sample_text,
+        source="test",
+    )
+    return {"data": msg}
 
 
 @router.post("/api/v1/profiles/{profile_id}/paste-human")

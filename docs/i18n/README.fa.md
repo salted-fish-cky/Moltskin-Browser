@@ -8,7 +8,7 @@
 ### مرورگر بومی ضدتشخیص اثرانگشت · استودیوی هوش مصنوعی چندپنجره‌ای محلی
 
 <p dir="ltr">
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.13.0--beta-2563eb?style=flat-square" alt="Release v0.13.0-beta"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.14.0--beta-2563eb?style=flat-square" alt="Release v0.14.0-beta"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Platform">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
@@ -61,8 +61,8 @@
 
 ## شروع سریع
 
-- **macOS Apple Silicon (نسخه `.dmg` تاییدشده توسط اپل)**: فایل [`Moltskin-0.13.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg) را دانلود کرده، به پوشه `Applications` بکشید و در بخش تنظیمات زبان **فارسی** را انتخاب کنید.
-- **Windows 10 / 11 x64 (نسخه قابل حمل `.zip`)**: فایل [`Moltskin-0.13.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Setup-x64.exe) / [`Moltskin-0.13.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Windows-x64.zip) را استخراج و `Moltskin.exe` را اجرا کنید.
+- **macOS Apple Silicon (نسخه `.dmg` تاییدشده توسط اپل)**: فایل [`Moltskin-0.14.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg) را دانلود کرده، به پوشه `Applications` بکشید و در بخش تنظیمات زبان **فارسی** را انتخاب کنید.
+- **Windows 10 / 11 x64 (نسخه قابل حمل `.zip`)**: فایل [`Moltskin-0.14.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Setup-x64.exe) / [`Moltskin-0.14.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Windows-x64.zip) را استخراج و `Moltskin.exe` را اجرا کنید.
 - **اجرا از سورس و مستندات کامل معماری / MCP**: به [README.md](../../README.md) و [docs/API.md](../API.md) مراجعه کنید.
 
 ## مجوز و سلب مسئولیت

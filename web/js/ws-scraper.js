@@ -117,6 +117,16 @@
     company_or_poster: "公司/发布方",
     salary_or_budget: "薪资/预算",
     location: "地区",
+    points: "热度",
+    score: "评分",
+    comments: "评论",
+    author: "作者",
+    rank: "排名",
+    stars: "星标",
+    forks: "Fork",
+    language: "语言",
+    views: "浏览",
+    likes: "点赞",
   };
 
   function scraperJobStatusBadge(st) {
@@ -233,73 +243,186 @@
     }).join("");
   }
 
+  function formatScraperRecordCells(r) {
+    const d = r.data || {};
+    const emailVal = String(d.email || d["邮箱"] || "").split(",")[0].trim();
+    const shotFile = String(d.screenshot_file || d._screenshot_file || "").trim();
+    const hasMd = Boolean(d.markdown_body);
+    const rawUrl = String(r.source_url || d.url || "").trim();
+    let shortHost = rawUrl;
+    try {
+      const u = new URL(rawUrl);
+      shortHost = u.hostname.replace(/^www\./, "") + (u.pathname && u.pathname !== "/" ? u.pathname.slice(0, 26) + (u.pathname.length > 26 ? "…" : "") : "");
+    } catch {}
+
+    const headlineKeys = ["title", "product_title", "topic_title", "company_name", "display_name", "role_or_title", "page_title", "handle"];
+    let headline = "";
+    let usedHeadlineKey = "";
+    for (const k of headlineKeys) {
+      const v = String(d[k] || "").trim();
+      if (v && v !== "—") {
+        headline = v;
+        usedHeadlineKey = k;
+        break;
+      }
+    }
+    if (!headline) headline = shortHost || rawUrl || "未命名记录";
+
+    const skipKeys = new Set([
+      "markdown_body", "screenshot_file", "_screenshot_file",
+      "url", "source_url", "action", usedHeadlineKey,
+    ]);
+    const chips = Object.entries(d)
+      .filter(([k, v]) => !k.startsWith("_") && !skipKeys.has(k) && v !== null && v !== undefined && String(v).trim() !== "" && String(v).trim() !== "—")
+      .slice(0, 5)
+      .map(([k, v]) => {
+        const lbl = FIELD_LABELS_ZH[k] || k;
+        const val = String(v).trim().slice(0, 60);
+        return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:var(--surface-2,#f8fafc);border:1px solid var(--border);font-size:11.5px;line-height:1.5;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(`${lbl}：${String(v)}`)}"><span style="color:var(--muted)">${esc(lbl)}</span><strong style="color:var(--text);font-weight:550;overflow:hidden;text-overflow:ellipsis">${esc(val)}</strong></span>`;
+      });
+    if (hasMd) {
+      chips.unshift(`<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;background:rgba(37,99,235,0.08);color:#2563eb;font-size:11.5px;font-weight:550">Markdown 全文</span>`);
+    }
+
+    const followedTag = r.exported_to_social
+      ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.12);color:#059669;font-size:10.5px;font-weight:550;vertical-align:middle">已跟进</span>`
+      : "";
+    const metaSub = [
+      rawUrl ? `<a href="${esc(rawUrl)}" target="_blank" rel="noopener" style="color:var(--muted);text-decoration:none" title="${esc(rawUrl)}">${esc(shortHost)} ↗</a>` : "",
+      r.job_name ? esc(r.job_name) : "",
+      r.profile_name ? esc(r.profile_name) : "",
+    ].filter(Boolean).join(" · ");
+
+    return {
+      emailVal,
+      shotFile,
+      titleCell: `
+        <div style="font-weight:580;font-size:13px;color:var(--text);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden" title="${esc(headline)}">
+          ${rawUrl ? `<a href="${esc(rawUrl)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(headline)}</a>` : esc(headline)}${followedTag}
+        </div>
+        <div class="muted" style="font-size:11.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${metaSub}</div>`,
+      fieldsCell: chips.length
+        ? `<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">${chips.join("")}</div>`
+        : `<span class="muted" style="font-size:12px">—</span>`,
+    };
+  }
+
+  const expandedDatasetIds = new Set();
+
   function renderScraperResultsPage() {
     if (!scraperDash) return;
     const jobs = scraperDash.jobs || [];
-    const curFilter = $("scraperRecJobFilter")?.value || "all";
-    if ($("scraperRecJobFilter")) {
-      $("scraperRecJobFilter").innerHTML = `<option value="all">全部任务结果</option>` +
-        jobs.map((j) => `<option value="${esc(j.id)}"${j.id === curFilter ? " selected" : ""}>${esc(j.name)} (${j.record_count || 0})</option>`).join("");
-    }
-
+    const jobMap = new Map(jobs.map((j) => [j.id, j]));
     const q = ($("scraperRecSearch")?.value || "").trim().toLowerCase();
-    let recs = scraperDash.records || [];
-    if (q) {
-      recs = recs.filter((r) => {
-        const hay = `${r.source_url || ""} ${r.job_name || ""} ${JSON.stringify(r.data || {})}`.toLowerCase();
-        return hay.includes(q);
-      });
+    const allRecs = scraperDash.records || [];
+
+    // Group records by job_id into clean dataset modules
+    const groupsMap = new Map();
+    for (const r of allRecs) {
+      const jid = r.job_id || "ungrouped";
+      if (!groupsMap.has(jid)) {
+        const j = jobMap.get(jid);
+        groupsMap.set(jid, {
+          job_id: jid,
+          name: j?.name || r.job_name || "未命名采集数据集",
+          template_label: j?.template_label || "",
+          updated_at: j?.updated_at || r.created_at || "",
+          records: [],
+        });
+      }
+      groupsMap.get(jid).records.push(r);
     }
 
-    if ($("scraperRecordsCount")) $("scraperRecordsCount").textContent = `共 ${recs.length} 条结果`;
-    if ($("scraperSelectAllRecs")) $("scraperSelectAllRecs").checked = false;
-    const tbody = $("scraperRecordsRows");
-    if (!tbody) return;
+    let groups = [...groupsMap.values()];
+    if (q) {
+      groups = groups
+        .map((g) => {
+          const nameHit = `${g.name} ${g.template_label}`.toLowerCase().includes(q);
+          if (nameHit) return g;
+          const matchedRecs = g.records.filter((r) =>
+            `${r.source_url || ""} ${JSON.stringify(r.data || {})}`.toLowerCase().includes(q)
+          );
+          return matchedRecs.length ? { ...g, records: matchedRecs } : null;
+        })
+        .filter(Boolean);
+    }
 
-    if (!recs.length) {
-      tbody.innerHTML = `<tr><td colspan="5">
-        <div class="panel-empty-clean" style="padding:36px 20px">
+    const totalRecs = groups.reduce((acc, g) => acc + g.records.length, 0);
+    if ($("scraperRecordsCount")) {
+      $("scraperRecordsCount").textContent = `共 ${groups.length} 个数据集 · ${totalRecs} 条数据`;
+    }
+
+    const listEl = $("scraperDatasetList");
+    if (!listEl) return;
+    if (!groups.length) {
+      listEl.innerHTML = `<div class="card" style="padding:40px 20px">
+        <div class="panel-empty-clean">
           <span class="empty-badge"><svg class="i"><use href="#i-export"/></svg></span>
-          <strong>当前暂无采集结果</strong>
-          <span>在「网页数据采集」中按网址、按关键词搜索或 AI 提取后，所有结果都会汇总在这里支持导出 Excel 与 Markdown</span>
+          <strong>${q ? "没有匹配的采集数据集" : "当前暂无采集结果"}</strong>
+          <span>${q ? "可清空搜索关键词查看全部数据集" : "在「网页数据采集」中执行采集后，每一批结果都会打包为一个独立数据集，支持一键下载表格"}</span>
         </div>
-      </td></tr>`;
+      </div>`;
       return;
     }
 
-    tbody.innerHTML = recs.map((r) => {
-      const d = r.data || {};
-      const emailVal = String(d.email || d["邮箱"] || "").trim();
-      const shotFile = String(d.screenshot_file || "").trim();
-      const hasMd = Boolean(d.markdown_body);
-      const kvPairs = Object.entries(d)
-        .filter(([k, v]) => k !== "markdown_body" && k !== "screenshot_file" && v !== null && v !== undefined && String(v).trim() !== "" && String(v).trim() !== "—")
-        .slice(0, 5)
-        .map(([k, v]) => {
-          const lbl = FIELD_LABELS_ZH[k] || k;
-          return `<span style="margin-right:10px;display:inline-block"><strong style="color:var(--text);font-weight:580">${esc(lbl)}：</strong>${esc(String(v).slice(0, 72))}</span>`;
-        })
-        .join("");
-      const extraPills = [
-        hasMd ? '<span class="ops-badge accent" style="margin-right:6px">含 Markdown 全文</span>' : "",
-      ].join("");
-      return `<tr>
-        <td><input type="checkbox" class="scr-rec-cb" value="${esc(r.id)}" ${r.exported_to_social ? "" : "checked"}></td>
-        <td>
-          <div style="font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><a href="${esc(r.source_url)}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none" title="${esc(r.source_url)}">${esc(r.source_url)}</a></div>
-          <div class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.job_name || "")}${r.profile_name ? ` · ${esc(r.profile_name)}` : ""}</div>
-        </td>
-        <td style="font-size:12px;color:var(--muted);line-height:1.55;word-break:break-word">${extraPills}${kvPairs || "—"}</td>
-        <td class="nowrap">
-          ${r.exported_to_social ? '<span class="ops-badge ok">已转跟进</span>' : '<span class="ops-badge">未跟进</span>'}
-        </td>
-        <td style="text-align:right;white-space:nowrap"><div class="action-cell" style="justify-content:flex-end;gap:4px">
-          ${shotFile ? `<button class="btn small" type="button" data-scr-shot="${esc(shotFile)}">看截图</button>` : ""}
-          ${emailVal ? `<button class="btn small" type="button" data-scr-copy-email="${esc(emailVal)}" title="复制邮箱 ${esc(emailVal)}">复制邮箱</button>` : ""}
-          ${!r.exported_to_social ? `<button class="btn small" type="button" data-scr-push-one="${esc(r.id)}">去跟进</button>` : ""}
-          <button class="icon-btn danger" type="button" data-scr-del-rec="${esc(r.id)}" title="删除此条记录" aria-label="删除记录">${icon("trash")}</button>
-        </div></td>
-      </tr>`;
+    listEl.innerHTML = groups.map((g) => {
+      const isExpanded = expandedDatasetIds.has(g.job_id);
+      const emails = [...new Set(
+        g.records.flatMap((r) => String(r.data?.email || r.data?.["邮箱"] || "").split(",")).map((x) => x.trim()).filter(Boolean)
+      )];
+      const safeName = g.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
+      const previewRows = isExpanded ? g.records.slice(0, 30) : [];
+      const moreCount = isExpanded && g.records.length > 30 ? g.records.length - 30 : 0;
+
+      const previewHtml = isExpanded
+        ? `<div style="border-top:1px solid var(--border)">
+            <table class="grid aiw-table" aria-label="${esc(g.name)} 预览">
+              <colgroup>
+                <col style="width:48%">
+                <col>
+                <col style="width:92px">
+              </colgroup>
+              <tbody>
+                ${previewRows.map((r) => {
+                  const f = formatScraperRecordCells(r);
+                  return `<tr>
+                    <td style="vertical-align:top;padding:10px 14px">${f.titleCell}</td>
+                    <td style="vertical-align:top;padding:10px 12px">${f.fieldsCell}</td>
+                    <td style="text-align:right;white-space:nowrap;vertical-align:top;padding:10px 14px"><div class="action-cell" style="justify-content:flex-end;gap:4px">
+                      ${f.shotFile ? `<button class="btn small" type="button" data-scr-shot="${esc(f.shotFile)}">截图</button>` : ""}
+                      ${f.emailVal ? `<button class="btn small" type="button" data-scr-copy-email="${esc(f.emailVal)}" title="复制邮箱">邮箱</button>` : ""}
+                      <button class="icon-btn danger" type="button" data-scr-del-rec="${esc(r.id)}" title="删除此条" aria-label="删除记录">${icon("trash")}</button>
+                    </div></td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+            ${moreCount > 0 ? `<div class="muted" style="padding:10px 16px;font-size:12px;text-align:center;border-top:1px solid var(--border)">界面仅预览前 30 条，其余 ${moreCount} 条请直接点击上方「下载 Excel」查看完整表格</div>` : ""}
+          </div>`
+        : "";
+
+      return `<div class="card" style="padding:0;overflow:hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;flex-wrap:wrap">
+          <div style="min-width:200px;flex:1">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <strong style="font-size:14.5px;color:var(--text);font-weight:600">${esc(g.name)}</strong>
+              <span style="padding:2px 8px;border-radius:999px;background:rgba(37,99,235,0.09);color:#2563eb;font-size:11.5px;font-weight:600">${g.records.length} 条数据</span>
+              ${emails.length ? `<span style="padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.1);color:#059669;font-size:11.5px;font-weight:550">${emails.length} 个邮箱</span>` : ""}
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:4px">
+              ${[g.template_label, g.updated_at ? `更新于 ${String(g.updated_at).replace("T", " ").slice(0, 16)}` : ""].filter(Boolean).join(" · ")}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button class="btn small primary" type="button" data-ds-dl-csv="${esc(g.job_id)}" data-ds-name="${esc(safeName)}"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>下载 Excel</span></button>
+            <button class="btn small" type="button" data-ds-dl-md="${esc(g.job_id)}" data-ds-name="${esc(safeName)}">Markdown</button>
+            <button class="btn small" type="button" data-ds-dl-jsonl="${esc(g.job_id)}" data-ds-name="${esc(safeName)}">JSONL</button>
+            ${emails.length ? `<button class="btn small" type="button" data-ds-copy-emails="${esc(g.job_id)}">复制邮箱</button>` : ""}
+            <button class="btn small" type="button" data-ds-toggle="${esc(g.job_id)}">${isExpanded ? "收起预览 ▴" : "预览数据 ▾"}</button>
+          </div>
+        </div>
+        ${previewHtml}
+      </div>`;
     }).join("");
   }
 
@@ -311,54 +434,184 @@
     return brandIcon(iconKey);
   }
 
+  const SCRAPER_CUSTOM_TPL_KEY = "moltskin_scraper_custom_templates_v1";
+  const SCRAPER_BUILTIN_CHIPS = [
+    { id: "tpl_ai", label: "自由描述", base: "ai_prompt", prompt: "" },
+    { id: "tpl_kol", label: "达人账号 / 邮箱", base: "kol_contact", prompt: "提取页面中的达人账号、昵称、粉丝数、简介与联系邮箱" },
+    { id: "tpl_b2b", label: "官网找邮箱", base: "b2b_lead_directory", prompt: "提取公司名称、官网链接、联系邮箱、电话与社媒主页" },
+    { id: "tpl_md", label: "文章转 Markdown", base: "article_markdown", prompt: "提取文章标题、发布日期、摘要并保存完整 Markdown 正文" },
+    { id: "tpl_amz", label: "商品价格 / 差评", base: "ecommerce_product_reviews", prompt: "提取商品标题、价格、评分、评论数与主要差评痛点" },
+    { id: "tpl_list", label: "网页列表 / 表格", base: "list_table_items", prompt: "提取页面中的列表条目、表格数据、价格与子链接" },
+    { id: "tpl_pain", label: "评论区舆情", base: "social_pain_points", prompt: "提取帖子标题、作者、评论区高频痛点与求推荐原话" },
+  ];
+  let scraperActiveChipId = "tpl_ai";
+  let scraperHubTab = "results"; // "results" | "jobs"
+
+  function loadCustomScraperTemplates() {
+    try {
+      const raw = localStorage.getItem(SCRAPER_CUSTOM_TPL_KEY);
+      const arr = JSON.parse(raw || "[]");
+      return Array.isArray(arr) ? arr.filter((x) => x && x.id && x.label) : [];
+    } catch { return []; }
+  }
+  function saveCustomScraperTemplates(list) {
+    try { localStorage.setItem(SCRAPER_CUSTOM_TPL_KEY, JSON.stringify(list)); } catch {}
+  }
+  function allScraperTemplates() {
+    return [...SCRAPER_BUILTIN_CHIPS, ...loadCustomScraperTemplates()];
+  }
+
+  function renderScraperComposer() {
+    // 1. Populate window picker (running windows first, then auto, then other eligible windows)
+    const winSel = $("scraperWindowSelect");
+    if (winSel && scraperDash) {
+      const prevVal = winSel.value;
+      const eligible = scraperDash.eligible_profiles || [];
+      const running = eligible.filter((p) => Boolean(p.is_running) || p.status === "running");
+      const stopped = eligible.filter((p) => !(Boolean(p.is_running) || p.status === "running"));
+      const opts = [];
+      if (running.length) {
+        opts.push(`<optgroup label="已打开窗口（留空网址可直接抓当前页）">` + running.map((p) => {
+          const seq = profileSeq(p.id);
+          return `<option value="${esc(p.id)}" data-running="1">● #${seq} ${esc(p.name)}（已打开）</option>`;
+        }).join("") + `</optgroup>`);
+      }
+      opts.push(`<option value="auto">自动选择采集窗口（免登录默认）</option>`);
+      if (stopped.length) {
+        opts.push(`<optgroup label="其他可用窗口">` + stopped.map((p) => {
+          const seq = profileSeq(p.id);
+          return `<option value="${esc(p.id)}">#${seq} ${esc(p.name)}</option>`;
+        }).join("") + `</optgroup>`);
+      }
+      winSel.innerHTML = opts.join("");
+      const allIds = new Set(["auto", ...eligible.map((p) => p.id)]);
+      if (prevVal && allIds.has(prevVal)) {
+        winSel.value = prevVal;
+      } else if (running.length) {
+        winSel.value = running[0].id;
+      } else {
+        winSel.value = "auto";
+      }
+      syncScraperUrlPlaceholder();
+    }
+
+    // 2. Render template chips (calm graphite active pill, no competing blue block)
+    const wrap = $("scraperTemplateChips");
+    if (wrap) {
+      const customs = loadCustomScraperTemplates();
+      const all = [...SCRAPER_BUILTIN_CHIPS, ...customs];
+      if (!all.some((t) => t.id === scraperActiveChipId)) scraperActiveChipId = "tpl_ai";
+      wrap.innerHTML = all.map((t) => {
+        const active = t.id === scraperActiveChipId;
+        const isCustom = Boolean(t.custom);
+        return `<button type="button" class="scr-tpl-pill${active ? " is-active" : ""}${isCustom ? " has-del" : ""}" data-scr-tpl-chip="${esc(t.id)}">
+          <span>${esc(t.label)}</span>${isCustom ? `<span class="scr-tpl-del" data-scr-tpl-del="${esc(t.id)}" title="删除自定义模板" role="button" aria-label="删除模板">×</span>` : ""}
+        </button>`;
+      }).join("") + `<button type="button" class="scr-tpl-add" id="scraperAddTplChipBtn">+ 新建模板</button>`;
+    }
+  }
+
+  function syncScraperUrlPlaceholder() {
+    const winSel = $("scraperWindowSelect");
+    const urlInp = $("scraperTargetUrl");
+    if (!winSel || !urlInp) return;
+    const selOpt = winSel.selectedOptions?.[0];
+    const isRunning = selOpt?.dataset?.running === "1";
+    urlInp.placeholder = isRunning
+      ? "留空直接抓取该窗口当前页面，或粘贴新网址跳转抓取…"
+      : "粘贴要抓取的网址（如 https://example.com），回车立即抓取…";
+  }
+
+  function pushScrProcLog() {}
+  function updateScraperProcessMonitor() {}
+  function syncScraperProcessFromDashboard() {}
+
+  function renderScraperHubResults() {
+    if (!scraperDash) return;
+    const jobs = scraperDash.jobs || [];
+    const jobSel = $("scraperHubRecJobFilter");
+    const curJob = jobSel?.value || "all";
+    if (jobSel) {
+      jobSel.innerHTML = `<option value="all">全部任务结果</option>` +
+        jobs.map((j) => `<option value="${esc(j.id)}"${j.id === curJob ? " selected" : ""}>${esc(j.name)} (${j.record_count || 0})</option>`).join("");
+    }
+    const q = ($("scraperHubRecSearch")?.value || "").trim().toLowerCase();
+    let recs = scraperDash.records || [];
+    if (curJob !== "all") {
+      recs = recs.filter((r) => r.job_id === curJob);
+    }
+    if (q) {
+      recs = recs.filter((r) => `${r.source_url || ""} ${r.job_name || ""} ${JSON.stringify(r.data || {})}`.toLowerCase().includes(q));
+    }
+    if ($("scraperHubRecCount")) $("scraperHubRecCount").textContent = `共 ${recs.length} 条结果`;
+    const tbody = $("scraperHubResultsRows");
+    if (!tbody) return;
+    if (!recs.length) {
+      const hasFilter = curJob !== "all" || Boolean(q);
+      tbody.innerHTML = `<tr><td colspan="4">
+        <div class="panel-empty-clean" style="padding:36px 20px">
+          <span class="empty-badge"><svg class="i"><use href="#i-bolt"/></svg></span>
+          <strong>${hasFilter ? "没有匹配的采集结果" : "还没有采集结果"}</strong>
+          <span>${hasFilter ? "可切换任务筛选或清空搜索关键词" : "在上方选好抓取窗口、写下要抓的内容或选模板，点「立即抓取」后结果会直接显示在这里"}</span>
+        </div>
+      </td></tr>`;
+      return;
+    }
+    tbody.innerHTML = recs.map((r) => {
+      const f = formatScraperRecordCells(r);
+      return `<tr>
+        <td style="vertical-align:top;padding:12px 12px">${f.titleCell}</td>
+        <td style="vertical-align:top;padding:12px 12px">${f.fieldsCell}</td>
+        <td class="nowrap" style="vertical-align:top;padding-top:14px">${r.exported_to_social ? '<span class="ops-badge ok">已跟进</span>' : '<span class="ops-badge">已入库</span>'}</td>
+        <td style="text-align:right;white-space:nowrap;vertical-align:top;padding-top:11px"><div class="action-cell" style="justify-content:flex-end;gap:4px">
+          ${f.shotFile ? `<button class="btn small" type="button" data-scr-shot="${esc(f.shotFile)}">截图</button>` : ""}
+          ${f.emailVal ? `<button class="btn small" type="button" data-scr-copy-email="${esc(f.emailVal)}" title="复制邮箱 ${esc(f.emailVal)}">复制邮箱</button>` : ""}
+          <button class="icon-btn danger" type="button" data-scr-del-rec="${esc(r.id)}" title="删除此条记录" aria-label="删除记录">${icon("trash")}</button>
+        </div></td>
+      </tr>`;
+    }).join("");
+  }
+
   function renderScraperHub() {
     if (!scraperDash) return;
     const s = scraperDash.summary || {};
     setNavBadge("navScraperJobs", s.total_jobs || 0);
     setNavBadge("navScraperRecs", s.total_records || 0);
+    if ($("scraperTabResultsCnt")) $("scraperTabResultsCnt").textContent = `(${s.total_records || (scraperDash.records || []).length})`;
+    if ($("scraperTabJobsCnt")) $("scraperTabJobsCnt").textContent = `(${(scraperDash.jobs || []).length})`;
 
-    // 1. 6-Scenario Quick-Create Strip
-    const scenGrid = $("scraperScenarioGrid");
-    if (scenGrid) {
-      scenGrid.innerHTML = SCRAPER_SCENARIO_PRESETS.map((sc) => {
-        return `<button class="aiw-plat-btn" type="button" data-scr-preset="${esc(sc.id)}" title="快速新建：${esc(sc.defaultName)}">
-          <span class="aiw-plat-ico" style="background:${sc.color}">${renderPresetChipIcon(sc.icon)}</span>
-          <span>${esc(sc.chipLabel)}</span>
-          <svg class="i aiw-plat-plus" aria-hidden="true"><use href="#i-plus"/></svg>
-        </button>`;
-      }).join("");
-    }
-
-    // 2. Live Running-Window Quick Bar + Results Page
-    renderLiveOpenWindowBar();
+    // 1. Unified Composer (Window Picker + Templates + Custom Prompt)
+    renderScraperComposer();
+    // 2. Sync Live Process Monitor + Dedicated Results Page
+    syncScraperProcessFromDashboard();
     renderScraperResultsPage();
 
-    const quickRecBtn = $("scraperQuickViewRecsBtn");
-    if (quickRecBtn) {
-      if ((s.total_records || 0) > 0) {
-        quickRecBtn.hidden = false;
-        quickRecBtn.textContent = `已抓 ${s.total_records} 条结果${s.email_records_count ? `（${s.email_records_count} 个邮箱）` : ""} · 查看导出 →`;
-      } else {
-        quickRecBtn.hidden = true;
-      }
-    }
-
-    // 3. Jobs Table
+    // 3. Jobs Table (under 采集任务 tab)
     const tplFilter = $("scraperJobTplFilter")?.value || "all";
-    let jobs = scraperDash.jobs || [];
+    const statusFilter = $("scraperJobStatusFilter")?.value || "all";
+    const q = ($("scraperJobSearch")?.value || "").trim().toLowerCase();
+    const allJobs = scraperDash.jobs || [];
+    let jobs = allJobs;
     if (tplFilter !== "all") {
       jobs = jobs.filter((j) => j.template_key === tplFilter);
+    }
+    if (statusFilter !== "all") {
+      jobs = jobs.filter((j) => (j.status || "ready") === statusFilter);
+    }
+    if (q) {
+      jobs = jobs.filter((j) => `${j.name || ""} ${j.template_label || ""}`.toLowerCase().includes(q));
     }
     if ($("scraperJobsCount")) $("scraperJobsCount").textContent = `共 ${jobs.length} 个任务`;
 
     const jobsBody = $("scraperJobsRows");
     if (!jobsBody) return;
     if (!jobs.length) {
+      const hasFilter = tplFilter !== "all" || statusFilter !== "all" || Boolean(q);
       jobsBody.innerHTML = `<tr><td colspan="5">
         <div class="panel-empty-clean" style="padding:36px 20px">
           <span class="empty-badge"><svg class="i"><use href="#i-bolt"/></svg></span>
-          <strong>暂无网页采集任务</strong>
-          <span>点击上方快捷场景（支持关键词自动搜索、目录深挖子链接、文章转 Markdown、AI 自由提取）或点击右上角「新建采集」</span>
+          <strong>${hasFilter ? "没有匹配的采集任务" : "暂无网页采集任务"}</strong>
+          <span>${hasFilter ? "可调整上方筛选条件或清空搜索关键词" : "在上方选窗口、输入需求点「立即抓取」，或点右上角「批量新建」"}</span>
         </div>
       </td></tr>`;
       return;
@@ -374,6 +627,16 @@
         opts.save_markdown ? "转MD" : "",
         opts.save_screenshot ? "存截图" : "",
       ].filter(Boolean).join(" · ");
+      const isRunning = j.status === "running";
+      const isDone = j.status === "completed" || j.status === "done";
+      const statusSub = j.cooldown_reason
+        || (isRunning ? "正在抓取中…" : isDone ? "已完成 · 可再次运行" : "可随时开始采集");
+      const runBtnHtml = isRunning
+        ? `<button class="btn small" type="button" disabled>采集中…</button>`
+        : isDone
+          ? `<button class="btn small" type="button" data-scr-run="${esc(j.id)}">重跑</button>`
+          : `<button class="btn small primary" type="button" data-scr-run="${esc(j.id)}">开始采集</button>`;
+      const viewBtnHtml = `<button class="btn small${isDone ? " primary" : ""}" type="button" data-scr-view-recs="${esc(j.id)}">看结果</button>`;
       return `<tr>
         <td>
           <div style="font-weight:580;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(j.name)}">${esc(j.name)}</div>
@@ -389,15 +652,23 @@
         </td>
         <td>
           <div style="margin-bottom:2px">${scraperJobStatusBadge(j.status)}</div>
-          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(j.cooldown_reason || "")}">${esc(j.cooldown_reason || "可随时开始采集")}</div>
+          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(statusSub)}">${esc(statusSub)}</div>
         </td>
-        <td style="text-align:right;white-space:nowrap"><div class="action-cell" style="justify-content:flex-end;gap:4px">
-          <button class="btn small primary" type="button" data-scr-run="${esc(j.id)}">开始采集</button>
-          <button class="btn small" type="button" data-scr-view-recs="${esc(j.id)}">看结果</button>
+        <td style="text-align:right;white-space:nowrap"><div class="action-cell" style="justify-content:flex-end;gap:6px">
+          ${runBtnHtml}
+          ${viewBtnHtml}
           <button class="icon-btn danger" type="button" data-scr-del-job="${esc(j.id)}" title="删除任务" aria-label="删除任务">${icon("trash")}</button>
         </div></td>
       </tr>`;
     }).join("");
+
+    // Auto-poll while any job is actively running on this page
+    if (allJobs.some((j) => j.status === "running") && state.page === "scraper-hub") {
+      clearTimeout(window.__scraperPollTimer);
+      window.__scraperPollTimer = setTimeout(() => {
+        if (state.page === "scraper-hub") window.loadScraperHub();
+      }, 2500);
+    }
   }
 
   window.loadScraperHub = async function loadScraperHub() {
@@ -414,7 +685,185 @@
     }
   };
 
+  function openNewScraperTplDrawer() {
+    const drawer = $("scraperNewTplDrawer");
+    if (!drawer) return;
+    drawer.hidden = false;
+    const curPrompt = ($("scraperTaskPrompt")?.value || "").trim();
+    if ($("scraperNewTplPrompt") && curPrompt && !$("scraperNewTplPrompt").value.trim()) {
+      $("scraperNewTplPrompt").value = curPrompt;
+    }
+    const activeTpl = allScraperTemplates().find((t) => t.id === scraperActiveChipId);
+    if ($("scraperNewTplBase") && activeTpl?.base) {
+      $("scraperNewTplBase").value = activeTpl.base;
+    }
+    $("scraperNewTplName")?.focus();
+  }
+
+  async function runComposerScrape() {
+    const winSel = $("scraperWindowSelect");
+    const urlInp = $("scraperTargetUrl");
+    const promptInp = $("scraperTaskPrompt");
+    const btn = $("scraperRunNowBtn");
+    const pid = winSel?.value || "auto";
+    const isRunningWin = winSel?.selectedOptions?.[0]?.dataset?.running === "1";
+    const rawUrl = (urlInp?.value || "").trim();
+    const promptText = (promptInp?.value || "").trim();
+    const activeTpl = allScraperTemplates().find((t) => t.id === scraperActiveChipId) || SCRAPER_BUILTIN_CHIPS[0];
+    const effectiveTpl = (promptText && activeTpl.id === "tpl_ai") ? "ai_prompt" : (activeTpl.base || "ai_prompt");
+
+    if (!rawUrl && !isRunningWin) {
+      toast("请粘贴要抓取的网址，或选择一个已打开的窗口直接抓当前页", true);
+      urlInp?.focus();
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+      // Case A: Already-open window selected & URL left blank → capture current live page immediately
+      if (isRunningWin && !rawUrl) {
+        updateScraperProcessMonitor("running", { title: "正在抓取已打开窗口的当前页面…", sub: "正在解析页面 DOM 与结构化字段", step: 2, pct: 45 });
+        pushScrProcLog("已连接目标指纹窗口，正在读取当前页面内容…");
+        const res = await api("/scraper-ops/capture-live", {
+          method: "POST",
+          body: JSON.stringify({
+            profile_id: pid,
+            template_key: effectiveTpl,
+            ai_prompt: promptText,
+            save_record: true,
+          }),
+        });
+        if (res.blocked_by_verification) {
+          pushScrProcLog(`⚠ ${res.warning || "遇到人机验证，已暂停"}`);
+          updateScraperProcessMonitor("idle", { title: "遇到人机验证已暂停", sub: res.warning || "请先在窗口内完成验证", step: 2, pct: 45 });
+          toast(res.warning || "当前页面正在显示人机验证，已自动停下", true);
+        } else {
+          const emails = res.emails || [];
+          pushScrProcLog(`✓ 提取完成：${res.page_title || res.page_url}${emails.length ? `（邮箱：${emails[0]}）` : ""}`);
+          pushScrProcLog("✓ 已自动归档至「采集结果与导出」数据集");
+          updateScraperProcessMonitor("done", {
+            title: `采集完成：${res.page_title || res.page_url}`,
+            sub: `数据已写入数据集，前往「采集结果与导出」即可下载表格`,
+            step: 4,
+            pct: 100,
+          });
+          toast(`抓取成功${emails.length ? `（提取到邮箱：${emails[0]}）` : ""}`);
+          await window.loadScraperHub();
+        }
+        return;
+      }
+
+      // Case B: Target URL provided → create & run scraping job using selected window (or auto pool)
+      const targetUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      let hostLabel = targetUrl;
+      try { hostLabel = new URL(targetUrl).hostname.replace(/^www\./, ""); } catch {}
+      const jobName = activeTpl.custom
+        ? `${activeTpl.label} · ${hostLabel}`
+        : (promptText ? `${promptText.slice(0, 14)} · ${hostLabel}` : `${activeTpl.label} · ${hostLabel}`);
+
+      updateScraperProcessMonitor("running", { title: `正在启动采集：${hostLabel}`, sub: "正在分配指纹窗口并加载页面…", step: 1, pct: 20 });
+      pushScrProcLog(`创建采集任务「${jobName}」→ 目标：${targetUrl}`);
+
+      const created = await api("/scraper-ops/jobs", {
+        method: "POST",
+        body: JSON.stringify({
+          name: jobName,
+          template_key: effectiveTpl,
+          source_mode: "urls",
+          target_urls: targetUrl,
+          ai_prompt: promptText,
+          schema_fields: SCRAPER_TPL_FIELDS[effectiveTpl] || SCRAPER_TPL_FIELDS.custom_schema,
+          extract_contacts: effectiveTpl === "b2b_lead_directory" || effectiveTpl === "kol_contact",
+          save_markdown: effectiveTpl === "article_markdown",
+          save_screenshot: false,
+          pool_profile_ids: pid === "auto" ? [] : [pid],
+          rotate_every_n_urls: 5,
+          scroll_rounds: 2,
+          swap_out_after: !isRunningWin,
+        }),
+      });
+      if (urlInp) urlInp.value = "";
+      if (created?.id) {
+        updateScraperProcessMonitor("running", { title: `正在加载并提取：${hostLabel}`, sub: "窗口已唤醒，正在执行页面解析与字段提取…", step: 2, pct: 55 });
+        pushScrProcLog("已唤醒采集窗口，正在加载目标网页并提取结构化字段…");
+        await api(`/scraper-ops/jobs/${created.id}/run`, {
+          method: "POST",
+          body: JSON.stringify({ async_run: true, reset_progress: true }),
+        });
+        toast(`已开始抓取 ${hostLabel}…`);
+        setTimeout(() => { if (state.page === "scraper-hub") window.loadScraperHub(); }, 2000);
+        setTimeout(() => { if (state.page === "scraper-hub") window.loadScraperHub(); }, 5000);
+      }
+      await window.loadScraperHub();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $("scraperWindowSelect")?.addEventListener("change", syncScraperUrlPlaceholder);
+  $("scraperRunNowBtn")?.addEventListener("click", runComposerScrape);
+  $("scraperTargetUrl")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); runComposerScrape(); }
+  });
+  $("scraperTaskPrompt")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); runComposerScrape(); }
+  });
+  $("scraperOpenNewTplBtn")?.addEventListener("click", openNewScraperTplDrawer);
+  $("scraperSaveTplCancelBtn")?.addEventListener("click", () => {
+    if ($("scraperNewTplDrawer")) $("scraperNewTplDrawer").hidden = true;
+  });
+  $("scraperSaveTplConfirmBtn")?.addEventListener("click", () => {
+    const name = ($("scraperNewTplName")?.value || "").trim();
+    const prompt = ($("scraperNewTplPrompt")?.value || "").trim();
+    const base = $("scraperNewTplBase")?.value || "ai_prompt";
+    if (!name) {
+      toast("请填写模板名称", true);
+      $("scraperNewTplName")?.focus();
+      return;
+    }
+    const list = loadCustomScraperTemplates();
+    const id = `custom_${Date.now().toString(36)}`;
+    list.push({ id, label: name, base, prompt, custom: true });
+    saveCustomScraperTemplates(list);
+    scraperActiveChipId = id;
+    if ($("scraperTaskPrompt") && prompt) $("scraperTaskPrompt").value = prompt;
+    if ($("scraperNewTplName")) $("scraperNewTplName").value = "";
+    if ($("scraperNewTplPrompt")) $("scraperNewTplPrompt").value = "";
+    if ($("scraperNewTplDrawer")) $("scraperNewTplDrawer").hidden = true;
+    renderScraperComposer();
+    toast(`已保存模板「${name}」`);
+  });
+
+  $("scraperHubRecSearch")?.addEventListener("input", renderScraperHubResults);
+  $("scraperHubRecJobFilter")?.addEventListener("change", renderScraperHubResults);
+  $("scraperHubRecRefreshBtn")?.addEventListener("click", () => window.loadScraperHub());
+  $("scraperHubCopyEmailsBtn")?.addEventListener("click", async () => {
+    const emails = [...new Set(
+      (scraperDash?.records || [])
+        .flatMap((r) => String(r.data?.email || r.data?.["邮箱"] || "").split(","))
+        .map((x) => x.trim())
+        .filter(Boolean)
+    )];
+    if (!emails.length) return toast("当前结果中还没有提取到邮箱地址", true);
+    await navigator.clipboard.writeText(emails.join("\n")).catch(() => {});
+    toast(`已复制全部 ${emails.length} 个去重邮箱`);
+  });
+  $("scraperHubExportCsvBtn")?.addEventListener("click", () => {
+    const jf = $("scraperHubRecJobFilter")?.value || "all";
+    const qs = jf !== "all" ? `?job_id=${encodeURIComponent(jf)}` : "";
+    downloadAuthedFile(`/api/v1/scraper-ops/records/export.csv${qs}`, `moltskin-scraper-${new Date().toISOString().slice(0, 10)}.csv`, "已导出 Excel (CSV) 文件");
+  });
+  $("scraperHubExportMdBtn")?.addEventListener("click", () => {
+    const jf = $("scraperHubRecJobFilter")?.value || "all";
+    const qs = jf !== "all" ? `?job_id=${encodeURIComponent(jf)}` : "";
+    downloadAuthedFile(`/api/v1/scraper-ops/records/export.md${qs}`, `moltskin-scraper-${new Date().toISOString().slice(0, 10)}.md`, "已导出 Markdown 文档");
+  });
+
+  $("scraperJobSearch")?.addEventListener("input", renderScraperHub);
   $("scraperJobTplFilter")?.addEventListener("change", renderScraperHub);
+  $("scraperJobStatusFilter")?.addEventListener("change", renderScraperHub);
   $("scraperRefreshBtn")?.addEventListener("click", () => window.loadScraperHub());
   $("scraperRecJobFilter")?.addEventListener("change", () => window.loadScraperHub());
   $("scraperRecSearch")?.addEventListener("input", renderScraperResultsPage);
@@ -576,40 +1025,60 @@
   });
 
   $("page-scraper-hub")?.addEventListener("click", async (e) => {
-    const capBtn = e.target.closest("[data-sl-capture]");
-    if (capBtn) {
-      const pid = capBtn.dataset.slCapture;
-      const tpl = $("slLiveTemplate")?.value || "kol_contact";
-      capBtn.disabled = true;
-      try {
-        toast("正在从已打开窗口提取当前页面…");
-        const res = await api("/scraper-ops/capture-live", {
-          method: "POST",
-          body: JSON.stringify({ profile_id: pid, template_key: tpl, save_record: true }),
-        });
-        const banner = $("slLiveResultBanner");
-        if (res.blocked_by_verification) {
-          toast(res.warning || "当前页面正在显示人机验证，已自动停下", true);
+    const hubTab = e.target.closest("[data-scr-hub-tab]");
+    if (hubTab) {
+      switchScraperHubTab(hubTab.dataset.scrHubTab);
+      return;
+    }
+    if (e.target.closest("#scraperAddTplChipBtn")) {
+      openNewScraperTplDrawer();
+      return;
+    }
+    const delTpl = e.target.closest("[data-scr-tpl-del]");
+    if (delTpl) {
+      const id = delTpl.dataset.scrTplDel;
+      const list = loadCustomScraperTemplates().filter((t) => t.id !== id);
+      saveCustomScraperTemplates(list);
+      if (scraperActiveChipId === id) scraperActiveChipId = "tpl_ai";
+      renderScraperComposer();
+      toast("已删除自定义模板");
+      return;
+    }
+    const tplChip = e.target.closest("[data-scr-tpl-chip]");
+    if (tplChip) {
+      const id = tplChip.dataset.scrTplChip;
+      scraperActiveChipId = id;
+      const tpl = allScraperTemplates().find((t) => t.id === id);
+      const promptInp = $("scraperTaskPrompt");
+      if (promptInp && tpl) {
+        if (tpl.id === "tpl_ai") {
+          promptInp.focus();
         } else {
-          const emails = res.emails || [];
-          if (banner) {
-            banner.hidden = false;
-            banner.innerHTML = `<div class="ecom-probe-box" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:9px 12px">
-              <span style="font-size:12.5px"><strong>✓ 已抓取入库：</strong>${esc(res.page_title || res.page_url)}${emails.length ? ` · 邮箱 <strong>${esc(emails[0])}</strong>` : ""}</span>
-              <div style="display:flex;gap:6px">
-                ${emails.length ? `<button class="btn small" type="button" data-sl-copy-em="${esc(emails.join(", "))}">复制邮箱</button>` : ""}
-                <button class="btn small primary" type="button" data-scr-goto="scraper-results">查看结果 →</button>
-              </div>
-            </div>`;
-          }
-          toast(`抓取成功${emails.length ? `（提取到邮箱：${emails[0]}）` : ""}`);
-          await window.loadScraperHub();
+          promptInp.value = tpl.prompt || "";
         }
-      } catch (err) {
-        toast(err.message, true);
-      } finally {
-        capBtn.disabled = false;
       }
+      renderScraperComposer();
+      return;
+    }
+    const shotBtn = e.target.closest("[data-scr-shot]");
+    if (shotBtn) {
+      const fname = shotBtn.dataset.scrShot;
+      window.open(`/api/v1/scraper-ops/screenshots/${encodeURIComponent(fname)}?token=${encodeURIComponent(TOKEN)}`, "_blank", "noopener");
+      return;
+    }
+    const copyEmailBtn = e.target.closest("[data-scr-copy-email]");
+    if (copyEmailBtn) {
+      await navigator.clipboard.writeText(copyEmailBtn.dataset.scrCopyEmail || "").catch(() => {});
+      toast(`已复制邮箱：${copyEmailBtn.dataset.scrCopyEmail}`);
+      return;
+    }
+    const delRec = e.target.closest("[data-scr-del-rec]");
+    if (delRec) {
+      try {
+        await api(`/scraper-ops/records/${delRec.dataset.scrDelRec}`, { method: "DELETE" });
+        toast("已删除该条采集结果");
+        window.loadScraperHub();
+      } catch (err) { toast(err.message, true); }
       return;
     }
     const copyEmBtn = e.target.closest("[data-sl-copy-em]");
@@ -635,18 +1104,26 @@
     const runBtn = e.target.closest("[data-scr-run]");
     if (runBtn) {
       try {
-        toast("已开始采集（多窗口自动轮换，抓完自动休眠省内存）…");
+        const jObj = (scraperDash?.jobs || []).find((x) => x.id === runBtn.dataset.scrRun);
+        updateScraperProcessMonitor("running", {
+          title: jObj?.name || "正在执行采集任务",
+          sub: "正在唤醒指纹窗口并加载目标页面…",
+          step: 1,
+        });
+        pushScrProcLog(`启动采集任务「${jObj?.name || runBtn.dataset.scrRun}」…`);
+        toast("已开始采集…");
         await api(`/scraper-ops/jobs/${runBtn.dataset.scrRun}/run`, {
           method: "POST",
           body: JSON.stringify({ async_run: true, reset_progress: true }),
         });
         setTimeout(() => { if (state.page === "scraper-hub") window.loadScraperHub(); }, 1500);
+        setTimeout(() => { if (state.page === "scraper-hub") window.loadScraperHub(); }, 4000);
       } catch (err) { toast(err.message, true); }
       return;
     }
     const viewBtn = e.target.closest("[data-scr-view-recs]");
     if (viewBtn) {
-      if ($("scraperRecJobFilter")) $("scraperRecJobFilter").value = viewBtn.dataset.scrViewRecs;
+      expandedDatasetIds.add(viewBtn.dataset.scrViewRecs);
       go("scraper-results");
       return;
     }
@@ -660,7 +1137,56 @@
     }
   });
 
+  $("scraperRecRefreshBtn")?.addEventListener("click", () => window.loadScraperHub());
+
   $("page-scraper-results")?.addEventListener("click", async (e) => {
+    const toggleDs = e.target.closest("[data-ds-toggle]");
+    if (toggleDs) {
+      const jid = toggleDs.dataset.dsToggle;
+      if (expandedDatasetIds.has(jid)) expandedDatasetIds.delete(jid);
+      else expandedDatasetIds.add(jid);
+      renderScraperResultsPage();
+      return;
+    }
+    const dlCsv = e.target.closest("[data-ds-dl-csv]");
+    if (dlCsv) {
+      const jid = dlCsv.dataset.dsDlCsv;
+      const fname = `${dlCsv.dataset.dsName || "dataset"}-${new Date().toISOString().slice(0, 10)}.csv`;
+      const qs = jid && jid !== "ungrouped" ? `?job_id=${encodeURIComponent(jid)}` : "";
+      downloadAuthedFile(`/api/v1/scraper-ops/records/export.csv${qs}`, fname, "已下载 Excel (CSV) 表格");
+      return;
+    }
+    const dlMd = e.target.closest("[data-ds-dl-md]");
+    if (dlMd) {
+      const jid = dlMd.dataset.dsDlMd;
+      const fname = `${dlMd.dataset.dsName || "dataset"}-${new Date().toISOString().slice(0, 10)}.md`;
+      const qs = jid && jid !== "ungrouped" ? `?job_id=${encodeURIComponent(jid)}` : "";
+      downloadAuthedFile(`/api/v1/scraper-ops/records/export.md${qs}`, fname, "已下载 Markdown 文档");
+      return;
+    }
+    const dlJsonl = e.target.closest("[data-ds-dl-jsonl]");
+    if (dlJsonl) {
+      const jid = dlJsonl.dataset.dsDlJsonl;
+      const fname = `${dlJsonl.dataset.dsName || "dataset"}-${new Date().toISOString().slice(0, 10)}.jsonl`;
+      const qs = jid && jid !== "ungrouped" ? `?job_id=${encodeURIComponent(jid)}` : "";
+      downloadAuthedFile(`/api/v1/scraper-ops/records/export.jsonl${qs}`, fname, "已下载 JSONL 文件");
+      return;
+    }
+    const dsEmails = e.target.closest("[data-ds-copy-emails]");
+    if (dsEmails) {
+      const jid = dsEmails.dataset.dsCopyEmails;
+      const emails = [...new Set(
+        (scraperDash?.records || [])
+          .filter((r) => (r.job_id || "ungrouped") === jid)
+          .flatMap((r) => String(r.data?.email || r.data?.["邮箱"] || "").split(","))
+          .map((x) => x.trim())
+          .filter(Boolean)
+      )];
+      if (!emails.length) return toast("该数据集中没有邮箱", true);
+      await navigator.clipboard.writeText(emails.join("\n")).catch(() => {});
+      toast(`已复制该数据集全部 ${emails.length} 个去重邮箱`);
+      return;
+    }
     const shotBtn = e.target.closest("[data-scr-shot]");
     if (shotBtn) {
       try {

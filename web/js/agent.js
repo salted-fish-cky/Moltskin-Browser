@@ -47,33 +47,17 @@ const AGENT_PLATFORM_NAMES = {
 };
 
 function agentAvatar(p, small = false) {
-  const keys = parseProfilePlatforms(p).filter((k) => AGENT_PLATFORMS[k]);
-  if (keys.length === 1) {
-    const hit = AGENT_PLATFORMS[keys[0]];
-    return `<span class="agent-avatar${small ? " sm" : ""}" style="background:${hit[1]}" aria-hidden="true">${brandIcon(hit[0])}</span>`;
-  }
-  if (keys.length > 1) {
-    if (small) {
-      const chips = keys.slice(0, 3).map((k) => {
-        const hit = AGENT_PLATFORMS[k];
-        return `<span class="agent-avatar sm" style="background:${hit[1]}">${brandIcon(hit[0])}</span>`;
-      }).join("");
-      return `<span class="agent-avatar-stack" aria-hidden="true">${chips}</span>`;
-    }
-    const cells = keys.slice(0, 4).map((k) => {
-      const hit = AGENT_PLATFORMS[k];
-      return `<span style="background:${hit[1]}">${brandIcon(hit[0])}</span>`;
-    }).join("");
-    return `<span class="agent-avatar-mosaic" aria-hidden="true">${cells}</span>`;
+  if (typeof window.bareBrandMarkHtml === "function") {
+    return window.bareBrandMarkHtml(p, `mem-row-ico is-bare${small ? " sm" : ""}`, true);
   }
   return `<span class="agent-avatar neutral${small ? " sm" : ""}" aria-hidden="true">${icon("window")}</span>`;
 }
 
 function monitorPlatformIcon(p) {
-  const keys = parseProfilePlatforms(p).filter((k) => AGENT_PLATFORMS[k]);
-  if (!keys.length) return "";
-  const hit = AGENT_PLATFORMS[keys[0]];
-  return `<span class="mon-plat-ico" style="background:${hit[1]}" aria-hidden="true">${brandIcon(hit[0])}</span>`;
+  if (typeof window.bareBrandMarkHtml === "function") {
+    return window.bareBrandMarkHtml(p, "mem-row-ico is-bare", false);
+  }
+  return "";
 }
 
 function agentProfileMain(p) {
@@ -140,6 +124,7 @@ const agentState = {
   abortCtrl: null,
   pinnedIds: [],
   attachedEndpoints: [],
+  attachedMedia: [],
   windowFrames: new Map(), // profile_id -> { profile, preview_image }
   activeMonitorPid: "",
   monitorGrid: false,
@@ -332,11 +317,47 @@ function syncAgentModeUI() {
   renderAgentWelcomeState(false);
 }
 
+async function uploadAgentMediaFiles(fileList) {
+  const files = [...(fileList || [])];
+  if (!files.length) return;
+  let okCnt = 0;
+  for (const file of files) {
+    try {
+      const res = await fetch(`/api/v1/social-ops/media?filename=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + TOKEN,
+          "Content-Type": file.type || "application/octet-stream",
+        },
+        body: file,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error?.message || "素材上传失败");
+      const asset = body.data;
+      if (asset?.url && !agentState.attachedMedia.some((m) => m.url === asset.url)) {
+        agentState.attachedMedia.push({
+          url: asset.url,
+          filename: asset.filename || file.name,
+          kind: asset.kind || (file.type?.startsWith("video/") ? "video" : "image"),
+        });
+        okCnt += 1;
+      }
+    } catch (err) {
+      toast(err.message || "素材上传失败", true);
+    }
+  }
+  if (okCnt) {
+    renderPinnedWindowChips();
+    toast(`已添加 ${okCnt} 个素材到 AI 对话，可直接交代排入定时发帖日历`);
+    $("agentInput")?.focus();
+  }
+}
+
 function renderPinnedWindowChips() {
   const box = $("agentPinnedChips");
   const addBtn = $("agentPinAddBtn");
   if (!box) return;
-  const totalCount = agentState.pinnedIds.length + agentState.attachedEndpoints.length;
+  const totalCount = agentState.pinnedIds.length + agentState.attachedEndpoints.length + agentState.attachedMedia.length;
   if (addBtn) addBtn.classList.toggle("compact", totalCount > 0);
   const winChips = agentState.pinnedIds.map((pid) => {
     const p = state.profiles.find((x) => x.id === pid);
@@ -349,7 +370,11 @@ function renderPinnedWindowChips() {
     const key = ep.endpoint || `${ep.platform}/${ep.action}`;
     return `<span class="agent-pin-chip is-endpoint" title="${esc(ep.title)} (${esc(key)})"><span class="pin-ep-ico" aria-hidden="true">⚡</span><span class="pin-name">${esc(ep.title || key)}</span><button type="button" data-unpin-ep="${esc(key)}" aria-label="移除接口"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
   }).join("");
-  box.innerHTML = winChips + epChips;
+  const mediaChips = agentState.attachedMedia.map((m) => {
+    const ico = m.kind === "video" ? "🎬" : "🖼";
+    return `<span class="agent-pin-chip is-media" title="${esc(m.filename)}"><span class="pin-ep-ico" aria-hidden="true">${ico}</span><span class="pin-name">${esc(m.filename)}</span><button type="button" data-unpin-media="${esc(m.url)}" aria-label="移除素材"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
+  }).join("");
+  box.innerHTML = winChips + epChips + mediaChips;
   box.querySelectorAll("[data-unpin]").forEach((btn) => {
     btn.onclick = () => {
       agentState.pinnedIds = agentState.pinnedIds.filter((x) => x !== btn.dataset.unpin);
@@ -360,6 +385,13 @@ function renderPinnedWindowChips() {
     btn.onclick = () => {
       const k = btn.dataset.unpinEp;
       agentState.attachedEndpoints = agentState.attachedEndpoints.filter((x) => (x.endpoint || `${x.platform}/${x.action}`) !== k);
+      renderPinnedWindowChips();
+    };
+  });
+  box.querySelectorAll("[data-unpin-media]").forEach((btn) => {
+    btn.onclick = () => {
+      const u = btn.dataset.unpinMedia;
+      agentState.attachedMedia = agentState.attachedMedia.filter((x) => x.url !== u);
       renderPinnedWindowChips();
     };
   });
@@ -1546,10 +1578,10 @@ function toggleSideAgent(forceOpen, opts = {}) {
     try { localStorage.setItem("moltskin.agentClosed", next ? "0" : "1"); } catch (_) {}
   }
   $("agentDock").classList.toggle("open", next);
-  if ($("openSideAgentBtn")) {
-    $("openSideAgentBtn").classList.toggle("active", next);
-    $("openSideAgentBtn").setAttribute("aria-pressed", String(next));
-  }
+  document.querySelectorAll(".agent-trigger").forEach((btn) => {
+    btn.classList.toggle("active", next);
+    btn.setAttribute("aria-pressed", String(next));
+  });
   $("agentEdgeHandle").hidden = next;
   if (next) {
     agentState.monitorHiddenByUser = false;
@@ -1559,7 +1591,11 @@ function toggleSideAgent(forceOpen, opts = {}) {
   }
 }
 
-$("openSideAgentBtn").onclick = () => toggleSideAgent(undefined, { userInitiated: true });
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".agent-trigger")) {
+    toggleSideAgent(undefined, { userInitiated: true });
+  }
+});
 if ($("homeHeroAgentBtn")) $("homeHeroAgentBtn").onclick = () => toggleSideAgent(true, { userInitiated: true });
 if ($("helpOpenAgentBtn")) $("helpOpenAgentBtn").onclick = () => toggleSideAgent(true, { userInitiated: true });
 if ($("helpCopyMcpBtn")) $("helpCopyMcpBtn").onclick = async () => {
@@ -2706,6 +2742,33 @@ async function consumeAgentSSE(path, payload, botContainer) {
           if (ev.card) {
             botContainer.appendChild(renderStructuredCard(ev.card));
           }
+          if ((ev.tool === "schedule_calendar_post" || ev.tool === "manage_calendar_post") && ev.ok) {
+            if (typeof window.loadSocialCalendar === "function") {
+              window.loadSocialCalendar();
+            }
+            if (ev.tool === "schedule_calendar_post") {
+              const calJump = document.createElement("button");
+              calJump.type = "button";
+              calJump.className = "btn small";
+              calJump.style.marginTop = "6px";
+              calJump.textContent = "前往定时发帖日历查看";
+              calJump.onclick = () => {
+                if (typeof window.setWorkspaceMode === "function") window.setWorkspaceMode("social", false);
+                go("social-calendar");
+              };
+              botContainer.appendChild(calJump);
+            }
+          }
+          if (ev.tool === "check_proxy_purity" && ev.ok && typeof refreshProxies === "function") {
+            refreshProxies().catch(() => {});
+          }
+          if (ev.tool === "ai_window_manage" && ev.ok) {
+            if (typeof window.loadAiWebDashboard === "function") window.loadAiWebDashboard();
+            refresh({ silent: true }).catch(() => {});
+          }
+          if (ev.tool === "create_recurring_schedule" && ev.ok && typeof refreshSchedules === "function") {
+            refreshSchedules().catch(() => {});
+          }
           if (["create_profile", "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "stop_profile", "assign_profile_proxy", "warmup_profile"].includes(ev.tool)) {
             refresh({ silent: true }).catch(() => {});
           }
@@ -2792,7 +2855,10 @@ async function sendAgentPrompt(customText) {
   if (agentState.streaming) return;
   let text = (typeof customText === "string" ? customText : $("agentInput").value).trim();
   const sentEndpoints = [...agentState.attachedEndpoints];
-  if (!text && sentEndpoints.length) {
+  const sentMedia = [...agentState.attachedMedia];
+  if (!text && sentMedia.length) {
+    text = `请帮我把附带的 ${sentMedia.length} 个素材排入定时发帖日历`;
+  } else if (!text && sentEndpoints.length) {
     text = `请帮我调用已拖入的采集接口（${sentEndpoints.map((e) => e.title || e.endpoint).join("、")}）并整理结果`;
   }
   if (!text) return;
@@ -2800,8 +2866,9 @@ async function sendAgentPrompt(customText) {
     $("agentInput").value = "";
     syncAgentComposerInputState();
   }
-  if (sentEndpoints.length) {
+  if (sentEndpoints.length || sentMedia.length) {
     agentState.attachedEndpoints = [];
+    agentState.attachedMedia = [];
     renderPinnedWindowChips();
   }
   agentState.awaitingConfirmPids.clear();
@@ -2810,7 +2877,7 @@ async function sendAgentPrompt(customText) {
   const timeline = $("agentTimeline");
   const uBubble = document.createElement("div");
   uBubble.className = "agent-msg-user";
-  if (agentState.pinnedIds.length || sentEndpoints.length) {
+  if (agentState.pinnedIds.length || sentEndpoints.length || sentMedia.length) {
     const winPinsHtml = agentState.pinnedIds.map((pid) => {
       const p = state.profiles.find((x) => x.id === pid);
       return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
@@ -2818,7 +2885,10 @@ async function sendAgentPrompt(customText) {
     const epPinsHtml = sentEndpoints.map((ep) =>
       `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint)}</span>`
     ).join("");
-    uBubble.innerHTML = `<div class="agent-user-pins">${winPinsHtml}${epPinsHtml}</div><div class="agent-msg-user-text">${esc(text)}</div>`;
+    const mediaPinsHtml = sentMedia.map((m) =>
+      `<span class="agent-user-pin is-media">${m.kind === "video" ? "🎬" : "🖼"} ${esc(m.filename)}</span>`
+    ).join("");
+    uBubble.innerHTML = `<div class="agent-user-pins">${winPinsHtml}${epPinsHtml}${mediaPinsHtml}</div><div class="agent-msg-user-text">${esc(text)}</div>`;
   } else {
     const txtDiv = document.createElement("div");
     txtDiv.className = "agent-msg-user-text";
@@ -2836,8 +2906,12 @@ async function sendAgentPrompt(customText) {
   timeline.appendChild(botBox);
   scrollAgentBottom();
 
+  const payloadMsg = sentMedia.length
+    ? `${text}\n\n[已上传并附带以下视频/图片素材，可直接传入 schedule_calendar_post 的 media_urls：\n${sentMedia.map((m) => `- ${m.filename} (${m.kind}): ${m.url}`).join("\n")}\n]`
+    : text;
+
   await consumeAgentSSE("/agent/chat", {
-    message: text,
+    message: payloadMsg,
     session_id: agentState.sessionId,
     mode: agentState.mode,
     model: `${agentState.provider}::${agentState.model}`,
@@ -2856,7 +2930,7 @@ async function sendAgentPrompt(customText) {
 
   const isAgentDrop = (e) => {
     const types = Array.from(e.dataTransfer?.types || []);
-    return types.includes("application/x-moltskin-agent-drop");
+    return types.includes("application/x-moltskin-agent-drop") || types.includes("Files");
   };
 
   dock.addEventListener("dragenter", (e) => {
@@ -2885,12 +2959,18 @@ async function sendAgentPrompt(customText) {
     }
   });
 
-  dock.addEventListener("drop", (e) => {
+  dock.addEventListener("drop", async (e) => {
     depth = 0;
     overlay.hidden = true;
     dock.classList.remove("is-drop-active");
     const raw = e.dataTransfer?.getData("application/x-moltskin-agent-drop");
-    if (!raw) return;
+    if (!raw) {
+      if (e.dataTransfer?.files?.length) {
+        e.preventDefault();
+        await uploadAgentMediaFiles(e.dataTransfer.files);
+      }
+      return;
+    }
     e.preventDefault();
     let item;
     try { item = JSON.parse(raw); } catch { return; }
@@ -2924,6 +3004,11 @@ async function sendAgentPrompt(customText) {
   });
 })();
 
+$("agentAttachMediaBtn")?.addEventListener("click", () => $("agentMediaInput")?.click());
+$("agentMediaInput")?.addEventListener("change", (e) => {
+  if (e.target.files?.length) uploadAgentMediaFiles(e.target.files);
+  e.target.value = "";
+});
 $("agentSendBtn").onclick = () => sendAgentPrompt();
 $("agentInput").addEventListener("input", (e) => {
   syncAgentComposerInputState();

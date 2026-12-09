@@ -304,11 +304,11 @@
   display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 5px;
   background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; font-size: 11px; font-weight: 600; flex: none; white-space: nowrap;
 }
-.proxy-direct-bar .direct-copy { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
+.proxy-direct-bar .direct-copy { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
 .proxy-direct-bar #proxyPageDirectIp {
-  font-weight: 580; color: var(--text); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-weight: 580; color: var(--text); font-size: 12.5px; white-space: nowrap;
 }
-.proxy-direct-bar .direct-sub { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proxy-direct-bar .direct-sub { color: var(--dim); font-size: 11.5px; white-space: nowrap; }
 .proxy-direct-bar #proxyPageRefreshDirect { flex: none; height: 27px; border-radius: 6px; }
 @media (max-width: 720px) {
   .proxy-direct-bar { flex-wrap: wrap; }
@@ -325,11 +325,12 @@
 .proxy-table.grid th { position: static; background: #fafbfc; border-color: var(--border-soft); color: var(--muted);
   font-size: 11px; font-weight: 540; text-transform: none; letter-spacing: 0; padding-block: 8.5px; white-space: nowrap; }
 .proxy-table th:first-child { width: auto; }
-.proxy-table th:nth-child(2) { width: 132px; }
-.proxy-table th:nth-child(3) { width: 88px; }
-.proxy-table th:nth-child(4) { width: 72px; }
-.proxy-table th:nth-child(5) { width: 98px; }
-.proxy-table th:last-child { width: 104px; text-align: end; }
+.proxy-table th:nth-child(2) { width: 130px; }
+.proxy-table th:nth-child(3) { width: 176px; }
+.proxy-table th:nth-child(4) { width: 84px; }
+.proxy-table th:nth-child(5) { width: 74px; }
+.proxy-table th:nth-child(6) { width: 96px; }
+.proxy-table th:last-child { width: 100px; text-align: end; }
 .proxy-table.grid :is(th,td):first-child { padding-left: 16px; }
 .proxy-table.grid :is(th,td):last-child { padding-right: 16px; }
 .proxy-table.grid td { padding: 11px 8px; font-variant-numeric: tabular-nums; }
@@ -745,13 +746,14 @@
   .proxy-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .proxy-table tbody { display: block; }
   .proxy-table tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(82px,auto); gap: 10px 12px; padding: 14px;
-    border-top: 1px solid var(--proxy-line); grid-template-areas: "identity status" "exit usage" "time actions"; }
+    border-top: 1px solid var(--proxy-line); grid-template-areas: "identity status" "exit purity" "time usage" "actions actions"; }
   .proxy-table.grid tbody tr td { display: block; padding: 0; border: 0; background: transparent; }
   .proxy-table.grid tbody tr > td:first-child,.proxy-table.grid tbody tr > td:last-child { padding-inline: 0; }
   .proxy-id-cell { grid-area: identity; }
   .proxy-lines > * { white-space: normal; overflow-wrap: anywhere; }
   .proxy-state-cell { grid-area: status; }
   .proxy-exit-cell { grid-area: exit; }
+  .proxy-purity-cell { grid-area: purity; }
   .proxy-use-cell { grid-area: usage; }
   .proxy-time-cell { grid-area: time; }
   .proxy-action-cell { grid-area: actions; align-self: end; }

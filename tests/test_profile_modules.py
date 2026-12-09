@@ -252,3 +252,28 @@ def test_module_ui_wiring_in_static_assets():
     js = (config.WEB_DIR / "js" / "profiles.js").read_text(encoding="utf-8")
     core_js = (config.WEB_DIR / "js" / "core.js").read_text(encoding="utf-8")
     assert "请至少选择 1 个所属模块" in js and "profileModulesOf" in core_js and "defaultNewWindowModule" in core_js
+
+
+def test_default_email_window_seed_creates_credential_free_bindable_gmail(api):
+    with db.session() as conn:
+        pid = db.ensure_default_email_window(conn, force=True)
+        assert pid
+        # Second pass without force is a no-op
+        assert db.ensure_default_email_window(conn) is None
+
+    prof = api.get(f"/api/v1/profiles/{pid}").json()["data"]
+    assert prof["name"] == "Gmail · 接码邮箱窗"
+    assert prof["social_platform"] == "gmail"
+    assert prof["account_username"] == ""
+    assert prof["has_account_password"] is False
+    assert prof["has_totp"] is False
+    assert prof["startup_urls"] == ["https://mail.google.com/"]
+    assert prof["modules"] == ["social"]
+
+    # Any non-email profile can immediately bind to this seeded Gmail window
+    target = _make(api, "Gemini 生产窗", module="ai_web", social_platform="gemini")
+    r = api.patch(f"/api/v1/profiles/{target['id']}", json={"email_profile_id": pid})
+    assert r.status_code == 200
+    assert r.json()["data"]["email_profile_id"] == pid
+    assert r.json()["data"]["email_profile_name"] == "Gmail · 接码邮箱窗"
+

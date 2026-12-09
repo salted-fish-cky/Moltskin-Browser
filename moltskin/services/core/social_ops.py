@@ -7,6 +7,7 @@ for E-Commerce (`domain='ecommerce'`) and Data Scraping (`domain='scraper'`).
 
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timedelta
@@ -18,35 +19,21 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from typing import Any
 
-from . import bookmarks_warmup, cdp, config, cookies as cookie_store, db, memory_governor, social_accounts
+from . import bookmarks_warmup, cdp, config, cookies as cookie_store, db, memory_governor, social_accounts, social_publishers, webhooks
 
 PLATFORM_HOME_URLS: dict[str, str] = {
-    "TikTok": "https://www.tiktok.com/explore",
-    "X": "https://x.com/explore",
-    "Instagram": "https://www.instagram.com/",
-    "YouTube": "https://www.youtube.com/",
-    "Reddit": "https://www.reddit.com/",
-    "LinkedIn": "https://www.linkedin.com/feed/",
-    "Facebook": "https://www.facebook.com/",
-    "Pinterest": "https://www.pinterest.com/",
+    **social_publishers.PLATFORM_HOME_URLS,
     "Discord": "https://discord.com/channels/@me",
     "Telegram": "https://web.telegram.org/",
 }
 
-PLATFORM_STUDIO_URLS: dict[str, str] = {
-    "TikTok": "https://www.tiktok.com/tiktokstudio/upload",
-    "X": "https://x.com/compose/post",
-    "Instagram": "https://www.instagram.com/",
-    "YouTube": "https://studio.youtube.com/",
-    "Reddit": "https://www.reddit.com/submit",
-    "LinkedIn": "https://www.linkedin.com/feed/",
-    "Facebook": "https://business.facebook.com/latest/composer",
-    "Pinterest": "https://www.pinterest.com/pin-creation-tool/",
-}
+PLATFORM_STUDIO_URLS: dict[str, str] = dict(social_publishers.PLATFORM_STUDIO_URLS)
 
 _HIGH_INTENT_KEYWORDS = (
     "price", "pricing", "quote", "quotation", "moq", "wholesale", "distributor",
@@ -241,6 +228,44 @@ def get_media_file_path(asset_id: str) -> tuple[Path, str]:
     return target, mime
 
 
+_SAFE_EVIDENCE_RE = re.compile(r"^ev_[A-Za-z0-9_-]+\.(png|jpg|jpeg)$")
+
+
+def evidence_dir() -> Path:
+    d = config.DATA_DIR / "social_evidence"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_evidence_file_path(filename: str) -> tuple[Path, str]:
+    clean = (filename or "").strip()
+    if not _SAFE_EVIDENCE_RE.match(clean):
+        raise KeyError("现场截图 ID 无效")
+    target = (evidence_dir() / clean).resolve()
+    if target.parent != evidence_dir().resolve() or not target.is_file():
+        raise KeyError("现场截图文件不存在")
+    mime = mimetypes.guess_type(target.name)[0] or "image/png"
+    return target, mime
+
+
+def _capture_task_evidence_screenshot(profile_dir: Path, task_id: str) -> str:
+    """Best-effort live CDP screenshot right after post execution so operators can verify what went out."""
+    try:
+        shot = cdp.screenshot(profile_dir, timeout=5.0)
+        b64 = str((shot or {}).get("data_base64") or "")
+        if not b64:
+            return ""
+        raw = base64.b64decode(b64)
+        if not raw:
+            return ""
+        safe_tid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(task_id or "task"))[:40]
+        fname = f"ev_{safe_tid}_{int(time.time())}.png"
+        (evidence_dir() / fname).write_bytes(raw)
+        return fname
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def resolve_media_local_paths(media_urls: list[str]) -> list[str]:
     """Resolve stored `/api/v1/social-ops/media/...` URLs (or local paths) back to real files for CDP upload."""
     resolved: list[str] = []
@@ -298,12 +323,33 @@ def _describe_media_url(u: str) -> dict[str, str]:
     return {"url": u, "filename": fname, "kind": kind}
 
 
+def _classify_attention_kind(status: str, summary: str) -> str:
+    st = (status or "").strip()
+    msg = (summary or "").strip()
+    if st in ("failed", "pending_approval") and re.search(r"(验证码|人机|captcha)", msg, re.I):
+        return "captcha_waiting"
+    if st == "failed" and re.search(r"(登录态|重新登录|login)", msg, re.I):
+        return "login_expired"
+    if st == "pending_approval":
+        return "draft_waiting"
+    if st == "cancelled" and (msg.startswith("[自动熔断]") or msg.startswith("[紧急暂停]")):
+        return "circuit_paused"
+    if st == "failed":
+        return "failed"
+    return ""
+
+
 def _hydrate_calendar_row(row: Any) -> dict[str, Any]:
     d = dict(row)
     urls = json.loads(d.get("media_urls") or "[]")
     d["media_urls"] = urls
     d["media_items"] = [_describe_media_url(u) for u in urls]
     d["swap_out_after"] = bool(d.get("swap_out_after", 1))
+    d["publish_mode"] = "draft" if str(d.get("publish_mode") or "auto").lower() == "draft" else "auto"
+    ev = str(d.get("evidence_screenshot") or "").strip()
+    d["evidence_screenshot"] = ev
+    d["evidence_url"] = f"/api/v1/social-ops/evidence/{ev}" if ev else ""
+    d["attention_kind"] = _classify_attention_kind(str(d.get("status") or ""), str(d.get("result_summary") or ""))
     return d
 
 
@@ -372,7 +418,7 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
             if not platform:
                 platform = _primary_platform(prof["social_platform"], _profile_custom_platforms(prof))
             if not tz_name:
-                tz_name = prof["browser_timezone"] or prof["proxy_tz"] or "UTC"
+                tz_name = prof["browser_timezone"] or prof["proxy_tz"] or (datetime.now().astimezone().tzname() or "本地时间")
             if task_type == "post" and not payload.get("force_override_lock"):
                 lock_row = conn.execute(
                     "SELECT current_day, total_days, post_lock, status FROM social_warmup_plans WHERE profile_id=?",
@@ -402,30 +448,33 @@ def create_calendar_task(payload: dict[str, Any]) -> dict[str, Any]:
         jitter_min = max(0, min(int(payload.get("jitter_minutes", 10)), 180))
         slice_min = max(1, min(int(payload.get("slice_duration_min", 8)), 120))
         swap_after = 1 if payload.get("swap_out_after", True) else 0
+        publish_mode = "draft" if str(payload.get("publish_mode") or "auto").strip().lower() == "draft" else "auto"
+        norm_platform = social_publishers.normalize_platform(platform) if platform else "TikTok"
 
         conn.execute(
             """
             INSERT INTO ops_calendar_tasks (
               id, domain, profile_id, platform, task_type, title, content_body, media_urls,
               target_url, scheduled_at, timezone, jitter_minutes, slice_duration_min,
-              swap_out_after, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              swap_out_after, publish_mode, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tid,
                 domain,
                 profile_id,
-                platform or "TikTok",
+                norm_platform,
                 task_type,
                 title[:160],
                 str(payload.get("content_body") or ""),
                 json.dumps(media_urls, ensure_ascii=False),
                 target_url,
                 scheduled_at,
-                tz_name or "UTC",
+                tz_name or (datetime.now().astimezone().tzname() or "本地时间"),
                 jitter_min,
                 slice_min,
                 swap_after,
+                publish_mode,
                 status,
                 now_iso,
                 now_iso,
@@ -457,6 +506,10 @@ def update_calendar_task(task_id: str, payload: dict[str, Any]) -> dict[str, Any
             fields["slice_duration_min"] = max(1, min(int(payload["slice_duration_min"]), 120))
         if "swap_out_after" in payload:
             fields["swap_out_after"] = 1 if payload["swap_out_after"] else 0
+        if "publish_mode" in payload:
+            fields["publish_mode"] = "draft" if str(payload["publish_mode"]).strip().lower() == "draft" else "auto"
+        if "platform" in fields and fields["platform"]:
+            fields["platform"] = social_publishers.normalize_platform(fields["platform"])
         if "media_urls" in payload or "media_paths" in payload:
             fields["media_urls"] = json.dumps(_normalize_media_urls_input(payload), ensure_ascii=False)
         if fields:
@@ -477,6 +530,76 @@ def delete_calendar_task(task_id: str) -> bool:
     return bool(deleted)
 
 
+def fanout_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
+    """Fan out one post (media + caption) across multiple browser windows with automatic staggered timing."""
+    raw_ids = payload.get("profile_ids")
+    if not isinstance(raw_ids, list):
+        raise ValueError("请至少勾选 1 个目标指纹窗口")
+    seen: set[str] = set()
+    profile_ids: list[str] = []
+    for raw in raw_ids:
+        pid = str(raw or "").strip()
+        if pid and pid not in seen:
+            seen.add(pid)
+            profile_ids.append(pid)
+    if not profile_ids:
+        raise ValueError("请至少勾选 1 个目标指纹窗口")
+    if len(profile_ids) > 30:
+        raise ValueError("单次一稿多发最多支持 30 个窗口")
+
+    stagger_min = max(0, min(int(payload.get("stagger_minutes", 15)), 1440))
+    auto_match = bool(payload.get("auto_match_platform", True))
+    fallback_platform = str(payload.get("platform") or "").strip()
+    raw_start = str(payload.get("scheduled_at") or "").strip()
+    try:
+        base_dt = datetime.fromisoformat(raw_start) if raw_start else datetime.now().astimezone()
+    except ValueError:
+        base_dt = datetime.now().astimezone()
+
+    created: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    with db.session() as conn:
+        prof_rows = {
+            r["id"]: dict(r)
+            for r in conn.execute(
+                f"SELECT id, name, social_platform FROM profiles WHERE id IN ({','.join('?' for _ in profile_ids)})",
+                tuple(profile_ids),
+            ).fetchall()
+        }
+
+    for idx, pid in enumerate(profile_ids):
+        slot_dt = base_dt + timedelta(minutes=idx * stagger_min)
+        prof = prof_rows.get(pid)
+        plat = ""
+        if auto_match and prof and prof.get("social_platform"):
+            cand = _primary_platform(prof["social_platform"])
+            if cand and cand != "Web":
+                plat = cand
+        if not plat:
+            plat = fallback_platform or "TikTok"
+        item_payload = {
+            **payload,
+            "profile_id": pid,
+            "platform": plat,
+            "scheduled_at": slot_dt.strftime("%Y-%m-%dT%H:%M"),
+            "target_url": "" if (idx > 0 and auto_match and plat != fallback_platform) else str(payload.get("target_url") or ""),
+        }
+        try:
+            created.append(create_calendar_task(item_payload))
+        except ValueError as exc:
+            skipped.append({"profile_id": pid, "name": (prof or {}).get("name") or pid, "reason": str(exc)})
+
+    if not created and skipped:
+        raise ValueError(skipped[0]["reason"])
+    return {
+        "created_count": len(created),
+        "skipped_count": len(skipped),
+        "tasks": created,
+        "skipped": skipped,
+    }
+
+
 def batch_create_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
     """Batch schedule multiple video/image + caption posts with automatic staggered timing."""
     raw_items = payload.get("items")
@@ -486,10 +609,11 @@ def batch_create_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("单次最多批量排入 60 条素材任务")
 
     default_profile_id = str(payload.get("profile_id") or "").strip() or None
-    default_platform = str(payload.get("platform") or "TikTok").strip() or "TikTok"
+    default_platform = social_publishers.normalize_platform(str(payload.get("platform") or "TikTok"))
     interval_min = max(5, min(int(payload.get("interval_minutes") or 720), 10080))
     jitter_min = max(0, min(int(payload.get("jitter_minutes", 12)), 180))
     swap_after = bool(payload.get("swap_out_after", True))
+    default_publish_mode = "draft" if str(payload.get("publish_mode") or "auto").strip().lower() == "draft" else "auto"
 
     raw_start = str(payload.get("start_at") or "").strip()
     try:
@@ -523,11 +647,398 @@ def batch_create_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
             "jitter_minutes": int(item.get("jitter_minutes", jitter_min)),
             "slice_duration_min": int(item.get("slice_duration_min", 10)),
             "swap_out_after": item.get("swap_out_after", swap_after),
+            "publish_mode": item.get("publish_mode", default_publish_mode),
             "force_override_lock": bool(payload.get("force_override_lock", False)),
         }
         created.append(create_calendar_task(task_payload))
 
     return {"created_count": len(created), "tasks": created}
+
+
+def format_webhook_payload(
+    webhook_url: str,
+    title: str,
+    message: str,
+    *,
+    level: str = "info",
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Auto-format notification JSON for Feishu/Lark, DingTalk, WeCom, ServerChan/PushPlus, Slack, Discord, or generic webhooks."""
+    _, payload = webhooks.build_webhook_request(
+        webhook_url,
+        title,
+        message,
+        tag="Moltskin 社媒通知",
+        event="moltskin.social_calendar",
+        level=level,
+        extra=extra,
+    )
+    return payload
+
+
+def _send_desktop_notification(title: str, message: str, *, allow_in_pytest: bool = False) -> bool:
+    if not allow_in_pytest and "PYTEST_CURRENT_TEST" in os.environ:
+        return False
+    clean_title = (title or "Moltskin").strip()[:80]
+    clean_msg = (message or "").replace("\n", " ").strip()[:200]
+    try:
+        if sys.platform == "darwin":
+            res = subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                    clean_title,
+                    clean_msg,
+                ],
+                timeout=3.0,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return res.returncode == 0
+        if sys.platform == "linux":
+            res = subprocess.run(
+                ["notify-send", clean_title, clean_msg],
+                timeout=3.0,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return res.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def _post_webhook_notification(webhook_url: str, payload: dict[str, Any]) -> tuple[bool, str]:
+    return webhooks.post_webhook_json(webhook_url, payload, timeout=5.0)
+
+
+def dispatch_social_notification(
+    *,
+    title: str,
+    message: str,
+    level: str = "error",
+    extra: dict[str, Any] | None = None,
+    force: bool = False,
+    webhook_url_override: str | None = None,
+    desktop_override: bool | None = None,
+) -> dict[str, Any]:
+    """Send desktop and/or multi-platform webhook notifications for calendar post events."""
+    desktop_on = bool(db.get_setting("social_notify_desktop", True)) if desktop_override is None else bool(desktop_override)
+    notify_success = bool(db.get_setting("social_notify_on_success", False))
+    webhook_url = (
+        str(db.get_setting("social_notify_webhook_url", "") or "").strip()
+        if webhook_url_override is None
+        else str(webhook_url_override or "").strip()
+    )
+
+    should_send = force or level in ("error", "warn") or (level == "ok" and notify_success)
+    if not should_send:
+        return {"sent": False, "desktop_sent": False, "webhook_sent": False, "webhook_detail": "skipped"}
+
+    desktop_sent = _send_desktop_notification(title, message) if desktop_on else False
+    webhook_sent = False
+    webhook_detail = ""
+    if webhook_url:
+        target_url, payload = webhooks.build_webhook_request(
+            webhook_url,
+            title,
+            message,
+            tag="Moltskin 社媒通知",
+            event="moltskin.social_calendar",
+            level=level,
+            extra=extra,
+        )
+        webhook_sent, webhook_detail = _post_webhook_notification(target_url, payload)
+
+    db.log(
+        "social.notification",
+        (extra or {}).get("task_id"),
+        {
+            "level": level,
+            "title": title,
+            "message": (message or "")[:320],
+            "platform": (extra or {}).get("platform") or "",
+            "profile_id": (extra or {}).get("profile_id") or "",
+            "desktop_sent": desktop_sent,
+            "webhook_sent": webhook_sent,
+            "webhook_detail": webhook_detail,
+        },
+    )
+    return {
+        "sent": bool(desktop_sent or webhook_sent),
+        "desktop_sent": desktop_sent,
+        "webhook_sent": webhook_sent,
+        "webhook_detail": webhook_detail,
+    }
+
+
+def _trip_account_circuit_breaker(profile_id: str, exclude_task_id: str, reason: str) -> int:
+    """Pause remaining scheduled posts on the same account when login expires or CAPTCHA trips."""
+    if not profile_id:
+        return 0
+    note = f"[自动熔断] 同账号触发{reason}，已暂停待发排期防连环风控"
+    with db.session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE ops_calendar_tasks
+               SET status = 'cancelled', result_summary = ?, updated_at = ?
+             WHERE profile_id = ? AND status = 'scheduled' AND task_type = 'post' AND id != ?
+            """,
+            (note, db.now(), profile_id, exclude_task_id),
+        )
+        count = int(cur.rowcount or 0)
+    if count:
+        db.log("social.circuit_breaker", profile_id, {"paused_count": count, "reason": reason})
+    return count
+
+
+def emergency_pause_scheduled_tasks(*, domain: str = "social", profile_id: str | None = None) -> dict[str, Any]:
+    """One-click kill switch: immediately pause all pending `scheduled` posts so mistakes don't fire."""
+    clauses = ["domain = ?", "status = 'scheduled'"]
+    params: list[Any] = [domain or "social"]
+    if profile_id:
+        clauses.append("profile_id = ?")
+        params.append(profile_id)
+    note = "[紧急暂停] 已人工紧急暂停待发排期"
+    now_iso = db.now()
+    with db.session() as conn:
+        cur = conn.execute(
+            f"UPDATE ops_calendar_tasks SET status = 'cancelled', result_summary = ?, updated_at = ? WHERE {' AND '.join(clauses)}",
+            (note, now_iso, *params),
+        )
+        paused = int(cur.rowcount or 0)
+    db.log("social.emergency_pause", profile_id, {"paused_count": paused, "domain": domain})
+    return {"paused_count": paused}
+
+
+def resume_paused_tasks(*, domain: str = "social") -> dict[str, Any]:
+    """Restore tasks that were paused by Emergency Pause or Account Circuit Breaker back to `scheduled`."""
+    now_iso = db.now()
+    with db.session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE ops_calendar_tasks
+               SET status = 'scheduled', result_summary = '已恢复待发排期', updated_at = ?
+             WHERE domain = ?
+               AND status = 'cancelled'
+               AND (result_summary LIKE '[紧急暂停]%' OR result_summary LIKE '[自动熔断]%')
+            """,
+            (now_iso, domain or "social"),
+        )
+        resumed = int(cur.rowcount or 0)
+    db.log("social.resume_paused", None, {"resumed_count": resumed, "domain": domain})
+    return {"resumed_count": resumed}
+
+
+def open_task_post_manager(task_id: str) -> dict[str, Any]:
+    """Wake/focus the bound browser window directly on the platform's Published Content Manager for fast delete/edit."""
+    from . import launcher, window_manager
+
+    with db.session() as conn:
+        task = conn.execute("SELECT * FROM ops_calendar_tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise KeyError("排期任务不存在")
+        profile_id = task["profile_id"]
+        if not profile_id:
+            raise ValueError("该排期未绑定浏览器窗口，无法直接打开创作者作品管理页")
+        prof = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        if prof is None:
+            raise ValueError("绑定的浏览器窗口已被删除")
+        active_sess = conn.execute(
+            "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+            (profile_id,),
+        ).fetchone()
+
+    norm_plat = social_publishers.normalize_platform(task["platform"] or "TikTok")
+    manage_url = social_publishers.PLATFORM_MANAGE_POSTS_URLS.get(
+        norm_plat,
+        PLATFORM_STUDIO_URLS.get(norm_plat, "https://x.com/home"),
+    )
+
+    if active_sess is None:
+        memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
+        launcher.launch(profile_id, actor="post-recall", background=False)
+        time.sleep(0.9)
+
+    profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
+    cdp.navigate(profile_dir, manage_url, wait_until="domcontentloaded", timeout=18.0)
+    try:
+        window_manager.bring_profile_to_front(profile_id)
+    except Exception:  # noqa: BLE001
+        pass
+    db.log("social.open_post_manager", profile_id, {"task_id": task_id, "platform": norm_plat, "url": manage_url})
+    return {
+        "task_id": task_id,
+        "profile_id": profile_id,
+        "platform": norm_plat,
+        "manage_url": manage_url,
+        "opened": True,
+    }
+
+
+def focus_task_window(task_id: str) -> dict[str, Any]:
+    """Bring a task's live browser window to the front (or wake it on its studio URL) so the operator can solve CAPTCHA / re-login / confirm draft."""
+    from . import launcher, window_manager
+
+    with db.session() as conn:
+        task = conn.execute("SELECT * FROM ops_calendar_tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise KeyError("排期任务不存在")
+        profile_id = task["profile_id"]
+        if not profile_id:
+            raise ValueError("该排期未绑定浏览器窗口")
+        prof = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        if prof is None:
+            raise ValueError("绑定的浏览器窗口已被删除")
+        active_sess = conn.execute(
+            "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+            (profile_id,),
+        ).fetchone()
+
+    norm_plat = social_publishers.normalize_platform(task["platform"] or "TikTok")
+    studio_url = (task["target_url"] or "").strip() or PLATFORM_STUDIO_URLS.get(norm_plat, "https://x.com/compose/post")
+    was_running = active_sess is not None
+    if not was_running:
+        memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
+        launcher.launch(profile_id, actor="manual-verify", background=False)
+        time.sleep(0.9)
+        profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
+        try:
+            cdp.navigate(profile_dir, studio_url, wait_until="domcontentloaded", timeout=18.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        window_manager.bring_profile_to_front(profile_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "task_id": task_id,
+        "profile_id": profile_id,
+        "profile_name": prof["name"],
+        "platform": norm_plat,
+        "was_running": was_running,
+        "focused": True,
+    }
+
+
+def list_social_notifications(limit: int = 50) -> dict[str, Any]:
+    """Return all cross-month tasks needing human attention (failed / CAPTCHA / login / draft / paused) plus notification history."""
+    cap = max(5, min(int(limit or 50), 200))
+    with db.session() as conn:
+        att_rows = conn.execute(
+            """
+            SELECT t.*, p.name AS profile_name, p.account_username, p.social_platform AS profile_platform
+              FROM ops_calendar_tasks t
+              LEFT JOIN profiles p ON p.id = t.profile_id
+             WHERE t.domain = 'social'
+               AND t.task_type = 'post'
+               AND (
+                     t.status IN ('failed', 'pending_approval')
+                  OR (t.status = 'cancelled' AND (t.result_summary LIKE '[自动熔断]%' OR t.result_summary LIKE '[紧急暂停]%'))
+               )
+             ORDER BY t.updated_at DESC
+             LIMIT 100
+            """
+        ).fetchall()
+
+        log_rows = conn.execute(
+            """
+            SELECT id, action, target_id, detail, created_at
+              FROM logs
+             WHERE action IN ('social.notification', 'social.circuit_breaker', 'social.emergency_pause', 'social.resume_paused')
+             ORDER BY id DESC
+             LIMIT ?
+            """,
+            (cap,),
+        ).fetchall()
+
+    attention_tasks = [_hydrate_calendar_row(r) for r in att_rows]
+    messages: list[dict[str, Any]] = []
+    for lr in log_rows:
+        try:
+            det = json.loads(lr["detail"] or "{}") if lr["detail"] else {}
+        except ValueError:
+            det = {}
+        act = lr["action"]
+        if act == "social.notification":
+            messages.append(
+                {
+                    "id": lr["id"],
+                    "action": act,
+                    "task_id": lr["target_id"] or "",
+                    "level": str(det.get("level") or "info"),
+                    "title": str(det.get("title") or "社媒通知"),
+                    "message": str(det.get("message") or ""),
+                    "desktop_sent": bool(det.get("desktop_sent")),
+                    "webhook_sent": bool(det.get("webhook_sent")),
+                    "webhook_detail": str(det.get("webhook_detail") or ""),
+                    "created_at": lr["created_at"],
+                }
+            )
+        elif act == "social.circuit_breaker":
+            messages.append(
+                {
+                    "id": lr["id"],
+                    "action": act,
+                    "task_id": "",
+                    "level": "error",
+                    "title": "触发同账号自动熔断保护",
+                    "message": f"因触发{det.get('reason') or '风控拦截'}，已自动暂停该账号后续 {det.get('paused_count') or 0} 条待发排期。",
+                    "desktop_sent": False,
+                    "webhook_sent": False,
+                    "webhook_detail": "",
+                    "created_at": lr["created_at"],
+                }
+            )
+        elif act == "social.emergency_pause":
+            messages.append(
+                {
+                    "id": lr["id"],
+                    "action": act,
+                    "task_id": "",
+                    "level": "warn",
+                    "title": "已执行人工紧急暂停",
+                    "message": f"已一键暂停 {det.get('paused_count') or 0} 条待发排期任务。",
+                    "desktop_sent": False,
+                    "webhook_sent": False,
+                    "webhook_detail": "",
+                    "created_at": lr["created_at"],
+                }
+            )
+        elif act == "social.resume_paused":
+            messages.append(
+                {
+                    "id": lr["id"],
+                    "action": act,
+                    "task_id": "",
+                    "level": "ok",
+                    "title": "已恢复暂停的待发排期",
+                    "message": f"已将 {det.get('resumed_count') or 0} 条暂停任务恢复为正常待发状态。",
+                    "desktop_sent": False,
+                    "webhook_sent": False,
+                    "webhook_detail": "",
+                    "created_at": lr["created_at"],
+                }
+            )
+
+    return {
+        "attention_count": len(attention_tasks),
+        "attention_tasks": attention_tasks,
+        "messages": messages,
+    }
+
+
+def clear_social_notifications() -> dict[str, int]:
+    with db.session() as conn:
+        cur = conn.execute(
+            "DELETE FROM logs WHERE action IN ('social.notification', 'social.circuit_breaker', 'social.emergency_pause', 'social.resume_paused')"
+        )
+        deleted = int(cur.rowcount or 0)
+    return {"deleted_count": deleted}
 
 
 def execute_calendar_task(task_id: str) -> dict[str, Any]:
@@ -572,9 +1083,32 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
         if prof is None:
             raise ValueError("绑定的窗口已被删除")
 
+        raw_media_urls = json.loads(task["media_urls"] or "[]") if task_type == "post" else []
+        local_files = resolve_media_local_paths(raw_media_urls) if task_type == "post" else []
+        has_local_refs = any(not str(u).startswith(("http://", "https://")) for u in raw_media_urls if str(u).strip())
+        if task_type == "post" and has_local_refs and not local_files:
+            summary = "关联的本地视频/图片素材已丢失或损坏，已自动拦截防误发残缺内容"
+            now_iso = db.now()
+            with db.session() as conn:
+                conn.execute(
+                    "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
+                    (now_iso, summary, now_iso, task_id),
+                )
+            dispatch_social_notification(
+                title=f"社媒发帖素材缺失 · {platform}",
+                message=f"窗口「{prof['name']}」任务《{task['title']}》：{summary}",
+                level="error",
+                extra={"task_id": task_id, "profile_id": profile_id, "platform": platform},
+            )
+            return {"task_id": task_id, "status": "failed", "swapped_out": False, "summary": summary}
+
         was_running = active_sess is not None
         memory_governor.acquire_lease(profile_id, f"timeslice:{task_type}")
         swapped_out = False
+        should_hibernate = swap_after
+        final_status = "completed"
+        summary = ""
+        evidence_file = str(task["evidence_screenshot"] if "evidence_screenshot" in task.keys() else "")
         try:
             if not was_running:
                 memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
@@ -598,47 +1132,53 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
                 snap = inspect_profile_health_and_metrics(profile_id, auto_launch_slice=False)
                 summary = f"巡检完成：{snap['health_status']} · 粉丝 {snap['followers']} · 近7天曝光 {snap['views_7d']}"
             elif task_type == "post":
-                studio_url = task["target_url"] or PLATFORM_STUDIO_URLS.get(platform, "https://x.com/compose/post")
-                cdp.navigate(profile_dir, studio_url, wait_until="domcontentloaded", timeout=20.0)
-                local_files = resolve_media_local_paths(json.loads(task["media_urls"] or "[]"))
-                uploaded_ok = False
-                if local_files:
-                    time.sleep(1.0)
-                    try:
-                        cdp.set_file_input(profile_dir, local_files)
-                        uploaded_ok = True
-                        time.sleep(0.8)
-                    except Exception:  # noqa: BLE001
-                        uploaded_ok = False
-                body = (task["content_body"] or "").strip()
-                typed_ok = False
-                if body:
-                    for sel in ("[contenteditable='true']", "textarea", "[role='textbox']"):
-                        try:
-                            cdp.fill(profile_dir, sel, body[:500], humanize_input=True, speed=1.35)
-                            typed_ok = True
-                            break
-                        except Exception:  # noqa: BLE001
-                            continue
-                parts_done = []
-                if uploaded_ok:
-                    parts_done.append(f"挂入 {len(local_files)} 个本地素材")
-                if typed_ok:
-                    parts_done.append("拟人敲入文案草稿")
-                summary = (
-                    f"已打开 {platform} 创作者页面并{'、'.join(parts_done)}（待确认发布）"
-                    if parts_done
-                    else f"已就绪 {platform} 创作者发布页（{studio_url}）"
+                pub_mode = "draft" if str(task["publish_mode"] if "publish_mode" in task.keys() else "auto").lower() == "draft" else "auto"
+                pub = social_publishers.publish_to_platform(
+                    profile_dir,
+                    platform=platform,
+                    title=str(task["title"] or ""),
+                    body=str(task["content_body"] or ""),
+                    local_files=local_files,
+                    target_url=str(task["target_url"] or ""),
+                    publish_mode=pub_mode,
                 )
+                shot_name = _capture_task_evidence_screenshot(profile_dir, task_id)
+                if shot_name:
+                    evidence_file = shot_name
+                summary = pub.summary
+                if pub.login_required or pub.captcha_blocked:
+                    final_status = "failed"
+                    should_hibernate = False
+                    reason_lbl = "登录态失效" if pub.login_required else "人机验证拦截"
+                    tripped = _trip_account_circuit_breaker(profile_id, task_id, reason_lbl)
+                    if tripped:
+                        summary += f" · 已自动熔断同账号 {tripped} 条待发排期"
+                    try:
+                        from . import window_manager
+                        window_manager.bring_profile_to_front(profile_id)
+                    except Exception:  # noqa: BLE001
+                        pass
+                elif pub_mode == "draft" or not pub.published:
+                    # Never hibernate away an unpublished draft; bring window forward for review
+                    final_status = "pending_approval"
+                    should_hibernate = False
+                    try:
+                        from . import window_manager
+                        window_manager.bring_profile_to_front(profile_id)
+                    except Exception:  # noqa: BLE001
+                        pass
+                else:
+                    final_status = "completed"
+                    should_hibernate = swap_after
             else:
                 nav_url = task["target_url"] or PLATFORM_HOME_URLS.get(platform, "https://x.com/notifications")
                 cdp.navigate(profile_dir, nav_url, wait_until="domcontentloaded", timeout=18.0)
                 summary = f"已完成 {platform} 互动通知页时间片巡检"
-
-            final_status = "pending_approval" if (task_type == "post" and not swap_after) else "completed"
+                final_status = "completed"
+                should_hibernate = swap_after
         finally:
             memory_governor.release_lease(profile_id)
-            if swap_after and not int(prof["pinned_resident"] or 0):
+            if should_hibernate and not int(prof["pinned_resident"] or 0):
                 try:
                     memory_governor.hibernate_profile(profile_id, reason="timeslice_complete", force=False)
                     swapped_out = True
@@ -649,13 +1189,32 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
         now_iso = db.now()
         with db.session() as conn:
             conn.execute(
-                "UPDATE ops_calendar_tasks SET status=?, last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
-                (final_status, now_iso, summary[:300], now_iso, task_id),
+                "UPDATE ops_calendar_tasks SET status=?, last_run_at=?, result_summary=?, evidence_screenshot=?, updated_at=? WHERE id=?",
+                (final_status, now_iso, summary[:300], evidence_file, now_iso, task_id),
+            )
+        if task_type == "post":
+            notif_level = "error" if final_status == "failed" else ("warn" if final_status == "pending_approval" else "ok")
+            notif_title = (
+                f"社媒发帖异常 · {platform}"
+                if final_status == "failed"
+                else (f"社媒待人工确认 · {platform}" if final_status == "pending_approval" else f"社媒自动发布完成 · {platform}")
+            )
+            dispatch_social_notification(
+                title=notif_title,
+                message=f"窗口「{prof['name']}」《{task['title']}》：{summary}",
+                level=notif_level,
+                extra={
+                    "task_id": task_id,
+                    "profile_id": profile_id,
+                    "platform": platform,
+                    "status": final_status,
+                    "evidence_screenshot": evidence_file,
+                },
             )
         db.log(
             "social.timeslice_run",
             profile_id,
-            {"task_id": task_id, "task_type": task_type, "swapped_out": swapped_out},
+            {"task_id": task_id, "task_type": task_type, "swapped_out": swapped_out, "evidence": evidence_file},
             actor="timeslice",
         )
         return {
@@ -663,6 +1222,8 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             "status": final_status,
             "swapped_out": swapped_out,
             "summary": summary,
+            "evidence_screenshot": evidence_file,
+            "evidence_url": f"/api/v1/social-ops/evidence/{evidence_file}" if evidence_file else "",
         }
     except Exception as exc:  # noqa: BLE001
         err_msg = str(exc)[:260]
@@ -671,6 +1232,12 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
                 "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
                 (db.now(), f"执行异常：{err_msg}", db.now(), task_id),
             )
+        dispatch_social_notification(
+            title="社媒排期执行失败",
+            message=f"任务 {task_id} 执行异常：{err_msg}",
+            level="error",
+            extra={"task_id": task_id},
+        )
         return {"task_id": task_id, "status": "failed", "summary": err_msg}
     finally:
         with _task_lock:
@@ -687,24 +1254,44 @@ def tick_due_timeslice_tasks() -> int:
         return 0
 
     now_ts = time.time()
+    grace_min = max(0, int(db.get_setting("social_missed_grace_minutes", 60)))
+    max_window_sec = grace_min * 60 if grace_min > 0 else 86400
     with db.session() as conn:
         rows = conn.execute(
-            "SELECT id, scheduled_at, jitter_minutes FROM ops_calendar_tasks "
+            "SELECT id, profile_id, platform, title, scheduled_at, jitter_minutes FROM ops_calendar_tasks "
             "WHERE status = 'scheduled' ORDER BY scheduled_at ASC LIMIT 25"
         ).fetchall()
 
     dispatched = 0
     for r in rows:
-        if dispatched >= available_slots:
-            break
         tid = r["id"]
         with _task_lock:
             if tid in _running_task_ids:
                 continue
         due_ts = effective_due_timestamp(tid, r["scheduled_at"], r["jitter_minutes"])
-        if due_ts <= now_ts and (now_ts - due_ts) <= 86400:
-            _slice_executor.submit(execute_calendar_task, tid)
-            dispatched += 1
+        if due_ts > now_ts:
+            continue
+        overdue_sec = now_ts - due_ts
+        if overdue_sec > max_window_sec:
+            if grace_min > 0:
+                miss_msg = f"错过预定发布时间（休眠/离线超过 {grace_min} 分钟），已跳过防扎堆补发"
+                now_iso = db.now()
+                with db.session() as conn:
+                    conn.execute(
+                        "UPDATE ops_calendar_tasks SET status='failed', result_summary=?, updated_at=? WHERE id=? AND status='scheduled'",
+                        (miss_msg, now_iso, tid),
+                    )
+                dispatch_social_notification(
+                    title=f"社媒排期已错过 · {r['platform'] or 'Web'}",
+                    message=f"《{r['title']}》{miss_msg}，可在异常与消息中一键补发。",
+                    level="warn",
+                    extra={"task_id": tid, "profile_id": r["profile_id"] or "", "platform": r["platform"] or ""},
+                )
+            continue
+        if dispatched >= available_slots:
+            break
+        _slice_executor.submit(execute_calendar_task, tid)
+        dispatched += 1
     return dispatched
 
 

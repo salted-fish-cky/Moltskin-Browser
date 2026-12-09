@@ -9,6 +9,7 @@
           <div class="segmented" id="calViewTabs" role="tablist" aria-label="日历视图">
             <button type="button" class="active" data-cal-view="month">月历视图</button>
             <button type="button" data-cal-view="list">队列明细</button>
+            <button type="button" data-cal-view="issues">异常与消息<span class="cal-tab-badge" id="calIssuesTabBadge" hidden>0</span></button>
           </div>
           <div class="head-toolgroup" role="group" aria-label="切换月份">
             <button class="toolgroup-btn icon-only" type="button" id="calPrevMonthBtn" aria-label="上个月"><svg class="i"><use href="#i-left"/></svg></button>
@@ -16,11 +17,49 @@
             <button class="toolgroup-btn icon-only" type="button" id="calNextMonthBtn" aria-label="下个月"><svg class="i"><use href="#i-right"/></svg></button>
             <button class="toolgroup-btn" type="button" id="calTodayBtn">本月</button>
           </div>
+          <button class="btn" type="button" id="calNotifyBtn" title="配置发帖异常通知与熔断兜底"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>通知与兜底</button>
+          <button class="btn" type="button" id="calEmergencyPauseBtn" title="发错了或需紧急止损时，一键暂停当前所有待发排期" hidden><svg class="i" aria-hidden="true"><use href="#i-stop"/></svg>紧急暂停待发</button>
           <button class="btn" type="button" id="calBatchImportBtn"><svg class="i" aria-hidden="true"><use href="#i-import"/></svg>批量拖入素材</button>
           <button class="btn primary" type="button" id="calCreateTaskBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>新建定时发帖</button>
+          <button class="btn agent-trigger" type="button" title="从右侧展开 AI 中控栏 (⌘J)"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg><span>AI 中控</span><kbd>⌘J</kbd></button>
         </div>
       </header>
       <div class="scroll" style="padding-bottom:28px">
+        <div id="calAlertBanner" class="cal-alert-strip" hidden></div>
+        <div class="cal-status-bar" id="calStatusBar">
+          <div class="cal-status-pills" id="calStatusPills">
+            <button type="button" class="cal-filter-pill active" data-cal-filter="all"><span>全部排期</span><span class="cnt" id="calCntAll">0</span></button>
+            <button type="button" class="cal-filter-pill" data-cal-filter="scheduled"><span>待自动发布</span><span class="cnt" id="calCntScheduled">0</span></button>
+            <button type="button" class="cal-filter-pill" data-cal-filter="waiting_verify"><span>等待验证码 / 确认</span><span class="cnt" id="calCntVerify">0</span></button>
+            <button type="button" class="cal-filter-pill" data-cal-filter="failed"><span>发布失败</span><span class="cnt" id="calCntFailed">0</span></button>
+            <button type="button" class="cal-filter-pill" data-cal-filter="paused"><span>已熔断 / 暂停</span><span class="cnt" id="calCntPaused">0</span></button>
+            <button type="button" class="cal-filter-pill" data-cal-filter="completed"><span>已发布</span><span class="cnt" id="calCntDone">0</span></button>
+          </div>
+          <div class="cal-status-right">
+            <select class="select cal-scope-sel" id="calPlatformFilter" aria-label="按平台筛选">
+              <option value="all">全部平台</option>
+              <option value="TikTok">TikTok</option>
+              <option value="X">X (Twitter)</option>
+              <option value="Instagram">Instagram</option>
+              <option value="YouTube">YouTube</option>
+              <option value="Xiaohongshu">小红书</option>
+              <option value="Douyin">抖音</option>
+              <option value="Bilibili">B站</option>
+              <option value="Threads">Threads</option>
+              <option value="Reddit">Reddit</option>
+              <option value="LinkedIn">LinkedIn</option>
+              <option value="Facebook">Facebook</option>
+              <option value="Pinterest">Pinterest</option>
+            </select>
+            <select class="select cal-scope-sel" id="calProfileFilter" aria-label="按账号窗口筛选">
+              <option value="all">全部账号窗口</option>
+            </select>
+          </div>
+        </div>
+        <div id="calEmptyHint" class="cal-empty-hint" hidden>
+          <span>提示：可直接将本地视频 / 图片拖入下方任意日期格快速排期，拖拽已有卡片可跨天改期，或点击右上角「批量拖入素材」按同名文案自动配对。</span>
+          <button type="button" class="btn small" id="calEmptyQuickCreateBtn">新建第一条排期</button>
+        </div>
         <div id="calMonthWrap" class="cal-board">
           <div class="cal-weekdays">
             <div>周一</div><div>周二</div><div>周三</div><div>周四</div><div>周五</div><div>周六</div><div>周日</div>
@@ -43,6 +82,30 @@
               </thead>
               <tbody id="calListRows"></tbody>
             </table>
+          </div>
+        </div>
+
+        <div id="calIssuesWrap" class="cal-issues-wrap" hidden>
+          <div class="card">
+            <div class="vault-toolbar">
+              <span style="font-weight:600;font-size:13px;color:var(--text)">待人工介入贴文（等待验证码 · 登录失效 · 发布失败 · 熔断暂停）</span>
+              <span class="muted" id="calAttentionSub" style="font-size:12px">跨月份实时汇总</span>
+              <button class="btn small" type="button" id="calRefreshIssuesBtn" style="margin-left:auto">刷新状态</button>
+            </div>
+            <div id="calAttentionList"></div>
+          </div>
+
+          <div class="card">
+            <div class="vault-toolbar">
+              <span style="font-weight:600;font-size:13px;color:var(--text)">发帖与通知消息记录</span>
+              <span class="muted" style="font-size:12px">记录系统桌面弹窗与飞书 / 企微 / 钉钉 Webhook 投递回执</span>
+              <div style="margin-left:auto;display:inline-flex;gap:6px">
+                <button class="btn small" type="button" id="calQuickTestNotifyBtn">发送测试通知</button>
+                <button class="btn small" type="button" id="calInboxOpenSettingsBtn">通知渠道设置</button>
+                <button class="btn small" type="button" id="calClearNotifyLogBtn">清空记录</button>
+              </div>
+            </div>
+            <div id="calNotifLogList"></div>
           </div>
         </div>
       </div>
@@ -115,6 +178,7 @@
           <button class="btn" type="button" id="wmpRefreshBtn"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button>
           <button class="btn" type="button" id="wmpCustomTplOpenBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>自定义模版</button>
           <button class="btn primary" type="button" id="wmpEnrollOpenBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>添加养号</button>
+          <button class="btn agent-trigger" type="button" title="从右侧展开 AI 中控栏 (⌘J)"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg><span>AI 中控</span><kbd>⌘J</kbd></button>
         </div>
       </header>
       <div class="scroll" style="padding-bottom:28px">

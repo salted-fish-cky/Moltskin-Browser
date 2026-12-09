@@ -173,6 +173,11 @@ DEFAULTS = {
     "auto_swap_on_cap": True,
     "timeslice_concurrency": 3,
     "default_special_workspace": "social",
+    "background_resident": True,
+    "social_notify_desktop": True,
+    "social_notify_on_success": False,
+    "social_notify_webhook_url": "",
+    "social_missed_grace_minutes": 60,
 }
 
 

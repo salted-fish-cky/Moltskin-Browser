@@ -31,6 +31,9 @@
 @property(nonatomic, copy) NSString *portString;
 @property(nonatomic, copy) NSString *versionString;
 @property(nonatomic, assign) BOOL quitting;
+@property(nonatomic, assign) BOOL panelOpenedOnce;
+@property(nonatomic, assign) BOOL watchdogBusy;
+@property(nonatomic, strong) NSTimer *residencyTimer;
 @property(nonatomic, strong) dispatch_source_t sigTermSource;
 @property(nonatomic, strong) dispatch_source_t sigIntSource;
 @end
@@ -135,7 +138,53 @@
     [self runOpenPanelWithArgs:@[ @"--show-errors" ]
                    waitForExit:YES
                     timeoutSec:35.0];
+    self.panelOpenedOnce = YES;
     [self refreshStatusAsync];
+  });
+}
+
+- (BOOL)isBackgroundResidentEnabled {
+  NSString *flagPath =
+      [self.dataDirPath stringByAppendingPathComponent:@"background_resident"];
+  NSString *val = [NSString stringWithContentsOfFile:flagPath
+                                            encoding:NSUTF8StringEncoding
+                                               error:nil];
+  if (!val) return YES;
+  NSString *trimmed =
+      [val stringByTrimmingCharactersInSet:[NSCharacterSet
+                                               whitespaceAndNewlineCharacterSet]];
+  return ![trimmed isEqualToString:@"0"];
+}
+
+- (void)checkAutoExitWhenNonResident:(NSTimer *)timer {
+  if (self.quitting || !self.panelOpenedOnce || self.watchdogBusy) return;
+  if ([self isBackgroundResidentEnabled]) return;
+  self.watchdogBusy = YES;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSData *raw = [self runOpenPanelWithArgs:@[ @"--status" ]
+                                 waitForExit:YES
+                                  timeoutSec:2.5];
+    BOOL shouldExit = NO;
+    if (raw.length > 0) {
+      NSDictionary *json =
+          [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+      if ([json isKindOfClass:[NSDictionary class]]) {
+        BOOL bgResident = json[@"background_resident"]
+                              ? [json[@"background_resident"] boolValue]
+                              : [self isBackgroundResidentEnabled];
+        BOOL panelOpen = [json[@"panel_open"] boolValue];
+        NSInteger running = [json[@"running_profiles"] integerValue];
+        if (!bgResident && !panelOpen && running == 0) {
+          shouldExit = YES;
+        }
+      }
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.watchdogBusy = NO;
+      if (shouldExit && !self.quitting) {
+        [self performGracefulQuitAndExit:YES];
+      }
+    });
   });
 }
 
@@ -195,6 +244,8 @@
 - (void)performGracefulQuitAndExit:(BOOL)terminateApp {
   if (self.quitting) return;
   self.quitting = YES;
+  [self.residencyTimer invalidate];
+  self.residencyTimer = nil;
   if (self.headerItem) {
     self.headerItem.title = @"正在安全保存并关闭所有环境…";
   }
@@ -303,6 +354,14 @@
     [weakSelf performGracefulQuitAndExit:YES];
   });
   dispatch_resume(self.sigIntSource);
+
+  // Watchdog: when background residency is turned OFF, cleanly exit once panel & windows close
+  self.residencyTimer =
+      [NSTimer scheduledTimerWithTimeInterval:3.0
+                                       target:self
+                                     selector:@selector(checkAutoExitWhenNonResident:)
+                                     userInfo:nil
+                                      repeats:YES];
 
   // Immediately open the desktop Control Panel unless launched in background mode
   NSArray<NSString *> *procArgs = [[NSProcessInfo processInfo] arguments];

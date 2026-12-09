@@ -97,10 +97,12 @@ def export_selected_profiles(selection: ProfileSelection):
 def _profile_export(ids: list[str] | None = None):
     query = """
         SELECT p.*, g.name AS group_name, px.name AS proxy_name,
+               COALESCE(pm.module, '') AS module_key,
                px.protocol, px.host, px.port, px.username
         FROM profiles p
         LEFT JOIN groups g ON g.id = p.group_id
         LEFT JOIN proxies px ON px.id = p.proxy_id
+        LEFT JOIN profile_modules pm ON pm.profile_id = p.id
     """
     params: tuple[Any, ...] = ()
     if ids is not None:
@@ -157,6 +159,8 @@ def _profile_export(ids: list[str] | None = None):
                 "startup_page": row["startup_page"],
                 "startup_urls": json.loads(row["startup_urls"] or "[]"),
                 "block_images": bool(row["block_images"]),
+                "module": db.format_profile_modules(row["module_key"]),
+                "modules": db.parse_profile_modules(row["module_key"]),
                 "group": row["group_name"],
                 "tags": json.loads(row["tags"] or "[]"),
                 "remark": row["remark"],
@@ -354,6 +358,9 @@ def _store_import_profile(item: Any) -> str:
                     item.hardware_reporting,
                 ),
             )
+            _main._set_profile_module(
+                conn, profile_id, _main._normalize_modules(item.modules, item.module)
+            )
             user_data_dir.mkdir(mode=0o700)
             cleanup.callback(user_data_dir.rmdir)
         cleanup.pop_all()
@@ -495,8 +502,21 @@ def get_settings():
         for row in rows
         if row["key"] != side_agent.SETTING_API_KEY and not row["key"].startswith("agent_")
     }
+    data.setdefault("background_resident", True)
+    data.setdefault("social_notify_desktop", True)
+    data.setdefault("social_notify_on_success", False)
+    data.setdefault("social_notify_webhook_url", "")
+    data.setdefault("social_missed_grace_minutes", 60)
     data["data_dir"] = str(config.DATA_DIR)
     return {"data": data}
+
+
+def _sync_background_resident_flag(enabled: bool) -> None:
+    try:
+        flag_path = config.DATA_DIR / "background_resident"
+        flag_path.write_text("1" if enabled else "0", encoding="utf-8")
+    except OSError:
+        pass
 
 
 @router.put("/api/v1/settings")
@@ -505,6 +525,8 @@ def put_settings(payload: dict[str, Any]):
     for key, value in payload.items():
         if key in allowed:
             db.set_setting(key, value)
+            if key == "background_resident":
+                _sync_background_resident_flag(bool(value))
     return get_settings()
 
 

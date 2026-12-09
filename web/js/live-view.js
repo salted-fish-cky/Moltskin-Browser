@@ -752,7 +752,7 @@ function openLiveViewport(profileId) {
       return `<tr>
         <td>
           <div class="vault-site-cell">
-            <span class="vault-brand-ico" style="background:${brand.color}">${brandIcon(brand.icon)}</span>
+            ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(it.platform || it.site_url || displayTitle, "vault-brand-ico aiw-bare-mark") : `<span class="vault-brand-ico" style="background:${brand.color}">${brandIcon(brand.icon)}</span>`}
             <div class="vault-site-meta">
               <div class="vault-site-title" title="${esc(it.title)}">${esc(displayTitle)}</div>
               <div class="vault-site-sub" title="${esc(it.site_url || subLine)}">${esc(subLine)}</div>

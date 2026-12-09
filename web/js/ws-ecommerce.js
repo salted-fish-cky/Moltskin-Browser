@@ -285,7 +285,7 @@
       return `<div class="ecom-matrix-row">
         <div class="ecom-matrix-top">
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
-            <span class="vault-brand-ico" style="width:24px;height:24px;border-radius:6px;background:${meta.color}">${brandIcon(meta.icon)}</span>
+            ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(slug || st.platform, "vault-brand-ico aiw-bare-mark") : ""}
             <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${seq ? `#${seq} ` : ""}${esc(st.store_name)}</strong>
             <span class="muted" style="font-size:11.5px;white-space:nowrap">${esc(st.platform)} · ${esc(st.region || "US")}站</span>
           </div>
@@ -333,7 +333,7 @@
       return `<div class="ecom-matrix-row">
         <div class="ecom-matrix-top">
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
-            <span class="vault-brand-ico" style="width:24px;height:24px;border-radius:6px;background:${meta.color}">${brandIcon(meta.icon)}</span>
+            ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(slug || st.platform, "vault-brand-ico aiw-bare-mark") : ""}
             <div style="min-width:0">
               <div style="font-size:13px;font-weight:600;color:var(--text)">${seq ? `#${seq} ` : ""}${esc(st.store_name)}</div>
               <div class="muted" style="font-size:11px">已存 ${ckCount} 条 Cookie · 内置 ${bms.length} 个卖家后台书签</div>
@@ -391,7 +391,7 @@
       <div class="ecom-gate-mock-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <div style="display:flex;align-items:center;gap:9px">
-            <span class="vault-brand-ico" style="width:30px;height:30px;background:${meta.color}">${brandIcon(meta.icon)}</span>
+            ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(st.platform_slug || st.platform || "amazon", "vault-brand-ico aiw-bare-mark") : ""}
             <div>
               <div style="font-size:13.5px;font-weight:640;color:#0f172a">${esc(st.store_name)} · 打开前代理 IP 检测</div>
               <div style="font-size:11.5px;color:#64748b">${esc(st.platform)} · ${esc(st.region || "US")} 站 · 检测通过前不会连接卖家后台，防止代理掉线暴露本机 IP</div>
@@ -473,7 +473,7 @@
       catGrid.innerHTML = catalog.map((c) => {
         const meta = SOCIAL_META[c.key] || { color: "#0f172a", icon: "web", label: c.label };
         return `<button class="aiw-plat-btn" type="button" data-ec-quick-create="${esc(c.platform || c.label)}" title="一键新建 ${esc(c.label)} 店铺窗口（默认打开前先测 IP 并内置卖家书签栏）">
-          <span class="aiw-plat-ico" style="background:${meta.color}">${brandIcon(meta.icon)}</span>
+          ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(c.key || c.label, "aiw-plat-ico aiw-bare-mark") : ""}
           <span>${esc(c.label)}</span>
           ${c.count > 0 ? `<span class="aiw-plat-cnt">${c.count}</span>` : ""}
           <svg class="i aiw-plat-plus" aria-hidden="true"><use href="#i-plus"/></svg>
@@ -598,7 +598,7 @@
           return `<tr>
             <td>
               <div class="vault-site-cell">
-                <span class="vault-brand-ico" style="background:${meta.color}">${brandIcon(meta.icon)}</span>
+                ${typeof window.bareBrandMarkHtml === "function" ? window.bareBrandMarkHtml(st.platform_slug || st.platform || st.store_name, "vault-brand-ico aiw-bare-mark") : ""}
                 <div class="vault-site-meta">
                   <div style="display:flex;align-items:center;gap:5px;min-width:0">
                     ${seq ? `<span class="home-seq">#${seq}</span>` : ""}

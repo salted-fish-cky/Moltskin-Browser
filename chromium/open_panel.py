@@ -282,9 +282,66 @@ def _serve(port: int, listener: socket.socket | None = None, data: Path | None =
     return 0
 
 
+def _read_background_resident_flag(data: Path) -> bool:
+    flag = data / "background_resident"
+    if not flag.is_file():
+        return True
+    try:
+        return flag.read_text(encoding="utf-8").strip() != "0"
+    except OSError:
+        return True
+
+
+def _is_manager_panel_open(data: Path) -> bool:
+    for prof_name in ("manager-desktop", "manager-browser"):
+        prof = data / prof_name
+        if prof.is_dir() and native.chromium_owns_directory(prof):
+            return True
+    return False
+
+
+def _sweep_bundle_residual_processes() -> None:
+    """Terminate any lingering processes executed from inside the current Moltskin.app bundle."""
+    if sys.platform != "darwin":
+        return
+    exe = os.path.realpath(sys.executable)
+    marker = ".app/Contents/"
+    idx = exe.find(marker)
+    if idx < 0:
+        return
+    bundle_prefix = exe[: idx + len(marker)]
+    my_pid = os.getpid()
+    parent_pid = os.getppid()
+    try:
+        out = subprocess.check_output(["/bin/ps", "-axo", "pid=,command="], text=True, timeout=3.0)
+    except Exception:  # noqa: BLE001
+        return
+    stragglers: list[int] = []
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        pid = int(parts[0])
+        cmd = parts[1]
+        if pid in (my_pid, parent_pid) or pid <= 1:
+            continue
+        if bundle_prefix in cmd:
+            stragglers.append(pid)
+    for pid in stragglers:
+        _terminate_pid(pid, timeout_sec=2.0)
+
+
 def service_status(port: int, data: Path) -> dict:
+    panel_open = _is_manager_panel_open(data)
+    bg_resident = _read_background_resident_flag(data)
     if not service_matches(port, data):
-        return {"online": False, "running_profiles": 0, "port": port}
+        return {
+            "online": False,
+            "running_profiles": 0,
+            "panel_open": panel_open,
+            "background_resident": bg_resident,
+            "port": port,
+        }
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
     try:
         token = (data / "api.token").read_text(encoding="utf-8").strip()
@@ -297,13 +354,21 @@ def service_status(port: int, data: Path) -> dict:
                 "online": True,
                 "running_profiles": int(stats.get("running", 0) or 0),
                 "total_profiles": int(stats.get("profiles", 0) or 0),
+                "panel_open": panel_open,
+                "background_resident": bg_resident,
                 "port": port,
             }
     except (OSError, ValueError, http.client.HTTPException):
         pass
     finally:
         conn.close()
-    return {"online": True, "running_profiles": 0, "port": port}
+    return {
+        "online": True,
+        "running_profiles": 0,
+        "panel_open": panel_open,
+        "background_resident": bg_resident,
+        "port": port,
+    }
 
 
 def _terminate_pid(pid: int, timeout_sec: float = 4.0) -> None:
@@ -320,6 +385,10 @@ def _terminate_pid(pid: int, timeout_sec: float = 4.0) -> None:
         except OSError:
             return
         time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def quit_manager(port: int, data: Path) -> None:
@@ -357,6 +426,9 @@ def quit_manager(port: int, data: Path) -> None:
             pid_file.unlink(missing_ok=True)
         except OSError:
             pass
+
+    # Sweep any lingering child processes inside Moltskin.app so macOS never blocks Trash/uninstall
+    _sweep_bundle_residual_processes()
 
 
 def _port_is_free(port: int) -> bool:

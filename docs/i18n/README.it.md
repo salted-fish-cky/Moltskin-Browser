@@ -7,7 +7,7 @@
 ### Browser Anti-Detect Nativo · Studio IA Multi-Finestra Local-First
 
 <p dir="ltr">
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.13.0--beta-2563eb?style=flat-square" alt="Release v0.13.0-beta"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/badge/Release-v0.14.0--beta-2563eb?style=flat-square" alt="Release v0.14.0-beta"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/Platform-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="Platform">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
@@ -60,8 +60,8 @@
 
 ## Avvio Rapido
 
-- **macOS Apple Silicon (`.dmg` autenticato da Apple)**: Scarica [`Moltskin-0.13.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg), trascinalo in `Applications` e seleziona **Italiano** nelle Impostazioni.
-- **Windows 10 / 11 x64 (portatile `.zip`)**: Estrai [`Moltskin-0.13.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Setup-x64.exe) / [`Moltskin-0.13.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Windows-x64.zip) e avvia `Moltskin.exe`.
+- **macOS Apple Silicon (`.dmg` autenticato da Apple)**: Scarica [`Moltskin-0.14.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg), trascinalo in `Applications` e seleziona **Italiano** nelle Impostazioni.
+- **Windows 10 / 11 x64 (portatile `.zip`)**: Estrai [`Moltskin-0.14.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Setup-x64.exe) / [`Moltskin-0.14.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Windows-x64.zip) e avvia `Moltskin.exe`.
 - **Esecuzione da Sorgente e Documentazione Architettura / MCP**: Consulta [README.md](../../README.md) e [docs/API.md](../API.md).
 
 ## Licenza e Disclaimer

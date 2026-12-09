@@ -81,6 +81,8 @@ def test_update_check_and_status_endpoints(api, monkeypatch):
         )
 
     orig_client = httpx.Client
+    monkeypatch.setattr(updater.sys, "platform", "darwin")
+    monkeypatch.setattr(updater.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(
         updater.httpx,
         "Client",
@@ -97,3 +99,49 @@ def test_update_check_and_status_endpoints(api, monkeypatch):
     assert data["has_update"] is True
     assert data["latest_version"] == "99.0.0"
     assert "新增一键升级能力" in data["notes_summary"]
+
+
+def test_updater_falls_back_to_atom_and_expanded_assets_on_api_rate_limit(api, monkeypatch):
+    atom_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>tag:github.com,2008:Repository/123/v99.1.0</id>
+        <updated>2026-12-08T12:00:00Z</updated>
+        <link rel="alternate" type="text/html" href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v99.1.0"/>
+        <title>Moltskin v99.1.0</title>
+        <content type="html">&lt;p&gt;支持应用内免跳转自动更新&lt;/p&gt;</content>
+      </entry>
+    </feed>"""
+    expanded_html = """<ul>
+      <li><a href="/yushui2022/Moltskin-Browser/releases/download/v99.1.0/Moltskin-99.1.0-macOS-arm64.dmg">dmg</a></li>
+      <li><a href="/yushui2022/Moltskin-Browser/releases/download/v99.1.0/Moltskin-99.1.0-macOS-arm64.dmg.sha256">sha</a></li>
+      <li><a href="/yushui2022/Moltskin-Browser/releases/download/v99.1.0/Moltskin-99.1.0-Setup-x64.exe">exe</a></li>
+    </ul>"""
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if "api.github.com" in u:
+            return httpx.Response(403, json={"message": "API rate limit exceeded"})
+        if u.endswith("releases.atom"):
+            return httpx.Response(200, text=atom_xml)
+        if "/expanded_assets/v99.1.0" in u:
+            return httpx.Response(200, text=expanded_html)
+        return httpx.Response(404)
+
+    orig_client = httpx.Client
+    monkeypatch.setattr(updater.sys, "platform", "darwin")
+    monkeypatch.setattr(updater.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        updater.httpx,
+        "Client",
+        lambda *args, **kwargs: orig_client(transport=httpx.MockTransport(fake_handler)),
+    )
+
+    chk = api.post("/api/v1/system/update/check")
+    assert chk.status_code == 200
+    data = chk.json()["data"]
+    assert data["has_update"] is True
+    assert data["latest_version"] == "99.1.0"
+    assert data["download_url"].endswith("/Moltskin-99.1.0-macOS-arm64.dmg")
+    assert data["sha256_url"].endswith("/Moltskin-99.1.0-macOS-arm64.dmg.sha256")
+    assert "支持应用内免跳转自动更新" in data["notes_summary"]

@@ -474,8 +474,15 @@ def _run_proxy_check_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
 
 
 def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], result: dict[str, Any]) -> None:
-    url = cfg.get("webhook_url") or ""
+    from . import webhooks
+
+    url = (cfg.get("webhook_url") or "").strip()
     if not url.startswith(("http://", "https://")):
+        return
+    if webhooks.is_im_bot_url(url):
+        title = f"定时任务执行完毕 · {schedule.get('name') or schedule['id']}"
+        summary = str(result.get("summary") or json.dumps(result, ensure_ascii=False)[:220])
+        webhooks.send_webhook(url, title, summary, tag="Moltskin 定时任务", event="moltskin.schedule", extra=result)
         return
     try:
         httpx.post(

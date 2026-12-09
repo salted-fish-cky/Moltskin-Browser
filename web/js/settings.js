@@ -180,6 +180,31 @@ document.addEventListener("click", (ev) => {
   }
 });
 
+function syncBgResidentUi(enabled) {
+  const on = enabled !== false;
+  document.querySelectorAll("#sBgResidentSeg [data-bg-resident]").forEach((btn) => {
+    const active = (btn.dataset.bgResident === "true") === on;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+
+$("sBgResidentSeg")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-bg-resident]");
+  if (!btn) return;
+  const enabled = btn.dataset.bgResident === "true";
+  syncBgResidentUi(enabled);
+  try {
+    await api("/settings", { method: "PUT", body: JSON.stringify({ background_resident: enabled }) });
+    if (settingsCache) settingsCache.background_resident = enabled;
+    toast(enabled
+      ? "已开启常态驻留后台（关闭面板后保留菜单栏与定时服务）"
+      : "已关闭常态驻留（关闭面板且无运行窗口时自动彻底退出并清理后台进程）");
+  } catch (err) {
+    toast(err.message || "保存失败", true);
+  }
+});
+
 async function loadSettings() {
   try {
     const [s, engine] = await Promise.all([api("/settings"), api("/engine")]);
@@ -188,6 +213,7 @@ async function loadSettings() {
     $("sMax").value = s.max_concurrent;
     $("sHeadless").value = String(s.headless);
     $("sManager").value = String(s.open_manager_on_launch);
+    syncBgResidentUi(s.background_resident !== false);
     $("sProfileLimit").value = s.profile_limit ?? 200;
     $("sDailyLimit").value = s.daily_open_limit ?? 20000;
     $("sProxyUrl").value = s.proxy_check_url;
@@ -481,19 +507,31 @@ async function loadUpdateStatus() {
 
 function scheduleUpdatePolling() {
   if (updatePollTimer) return;
+  let sawApplying = false;
+  const startVer = $("updCurrentVer")?.textContent || "";
   updatePollTimer = setInterval(async () => {
     try {
       const statusData = await api("/system/update/status");
       renderUpdateView(statusData, null);
       const st = statusData?.job?.state;
+      const newVer = statusData?.current_version ? `v${statusData.current_version}` : "";
+      if (st === "applying") sawApplying = true;
+      if (sawApplying && (st === "idle" || (startVer && newVer && newVer !== startVer))) {
+        clearInterval(updatePollTimer);
+        updatePollTimer = null;
+        toast(`已升级至 ${newVer || "最新版本"}，正在自动刷新界面…`);
+        setTimeout(() => window.location.reload(), 900);
+        return;
+      }
       if (!["downloading", "verifying", "applying"].includes(st)) {
         clearInterval(updatePollTimer);
         updatePollTimer = null;
-        if (st === "ready_manual") toast("新版本安装包已下载校验完成");
+        if (st === "ready_manual") toast("新版本安装包已下载校验完成并为您打开");
         if (st === "error" && statusData?.job?.error) toast(statusData.job.error, true);
       }
     } catch (_) {
-      // During macOS self-update apply, daemon restarts briefly — wait for reload
+      // During macOS self-update apply, daemon restarts briefly — keep polling until it comes back
+      sawApplying = true;
     }
   }, 900);
 }
@@ -1746,24 +1784,46 @@ async function runUpdateCheck(manual = false) {
     if (label) label.textContent = "检查中…";
   }
   try {
-    const info = await api(`/system/update-check${manual ? "?force=1" : ""}`);
+    const info = manual
+      ? await api("/system/update/check", { method: "POST" })
+      : await api("/system/update-check");
     applyUpdateButtonState(info);
     if (!manual) return;
     if (info?.error) {
       toast(info.error, true);
       return;
     }
+    const statusData = await api("/system/update/status").catch(() => null);
+    if (statusData) renderUpdateView(statusData, info);
     if (info?.has_update) {
-      const notesHtml = info.notes
-        ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--panel-2);font-size:12px;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(info.notes)}</div>`
+      const notesText = info.notes_summary || info.notes || "";
+      const notesHtml = notesText
+        ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--panel-2);font-size:12px;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(notesText)}</div>`
         : "";
+      const sz = formatUpdateBytes(info.asset_size);
+      const canInApp = Boolean(info.download_url && info.asset_name);
+      const modeHint = info.can_auto_install
+        ? `<div class="muted" style="margin-top:6px;font-size:12px">将在应用内自动下载、校验签名并无损替换重启（本地窗口与登录态 100% 保留）。</div>`
+        : (canInApp
+            ? `<div class="muted" style="margin-top:6px;font-size:12px">将在应用内下载校验安装包并自动打开，覆盖安装即可（本地数据 100% 保留）。</div>`
+            : "");
       const ok = await askConfirm({
-        title: `发现新版本 v${info.latest_version}`,
-        text: `当前版本：<b>v${esc(info.current_version)}</b> → 最新版本：<b>v${esc(info.latest_version)}</b>${notesHtml}`,
-        okText: "前往下载更新",
+        title: `发现新版本 v${info.latest_version}${sz ? `（${sz}）` : ""}`,
+        text: `当前版本：<b>v${esc(info.current_version)}</b> → 最新版本：<b>v${esc(info.latest_version)}</b>${modeHint}${notesHtml}`,
+        okText: info.can_auto_install ? "一键下载并自动更新" : (canInApp ? "应用内下载安装包" : "前往查看版本"),
       });
       if (ok) {
-        window.open(info.download_url || info.release_url, "_blank", "noopener");
+        if (canInApp) {
+          go("settings");
+          setTimeout(() => $("updCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+          await api("/system/update/install", { method: "POST" });
+          const st2 = await api("/system/update/status");
+          renderUpdateView(st2, null);
+          scheduleUpdatePolling();
+          toast(`已开始应用内下载 v${info.latest_version}，请稍候…`);
+        } else {
+          window.open(info.html_url || info.release_url, "_blank", "noopener");
+        }
       }
     } else {
       toast(`当前已是最新版本（v${info?.current_version || ""}）`);

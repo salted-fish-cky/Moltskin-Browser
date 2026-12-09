@@ -57,55 +57,24 @@
       </div>
     </section>
 
-    <!-- ============ 数据采集工作台 2：采集结果与导出 ============ -->
+    <!-- ============ 数据采集工作台 2：采集结果与导出（按采集数据集分块管理与下载） ============ -->
     <section class="page" id="page-scraper-results" data-page="scraper-results">
       <header class="page-head">
         <div class="page-title">
           <h1>采集结果与导出</h1>
-          <p>查看、筛选所有抓下来的达人邮箱、客户联系方式与评价数据，支持一键复制邮箱或导出 Excel (CSV)</p>
+          <p>每次采集自动归档为一个独立数据集，可直接下载该批数据的 Excel / Markdown / JSONL 表格，按需展开预览</p>
         </div>
-        <div class="head-actions">
-          <button class="btn" type="button" id="srCopyEmailsBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制全部邮箱</span></button>
-          <button class="btn" type="button" id="scraperExportMdBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>导出 Markdown</span></button>
-          <button class="btn" type="button" id="scraperExportJsonlBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>导出 JSONL</span></button>
-          <button class="btn primary" type="button" id="scraperExportCsvBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>导出 Excel (CSV)</span></button>
+        <div class="head-actions" style="flex-wrap:nowrap;gap:6px">
+          <button class="btn small" type="button" id="srCopyEmailsBtn" title="复制全部结果中的去重邮箱"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制全部邮箱</span></button>
+          <button class="btn small primary" type="button" id="scraperExportCsvBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>导出全部 Excel</span></button>
         </div>
       </header>
       <div class="scroll" style="padding-bottom:28px">
-        <div class="card" id="scraperRecordsWrap" style="padding:0;overflow:hidden">
-          <div class="aiw-toolbar">
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;white-space:nowrap">
-              <input type="checkbox" id="scraperSelectAllRecs">
-              <span>全选</span>
-            </label>
-            <select class="select" id="scraperRecJobFilter" style="width:auto;min-width:165px" aria-label="按采集任务筛选">
-              <option value="all">全部任务结果</option>
-            </select>
-            <input class="input" id="scraperRecSearch" style="width:190px;height:32px;font-size:12.5px" placeholder="搜索邮箱、账号或关键词…">
-            <button class="btn small" type="button" id="scraperPushSocialBtn"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span>转去社媒跟进</span></button>
-            <span class="sub-count" id="scraperRecordsCount" style="margin-left:auto;white-space:nowrap">共 0 条结果</span>
-          </div>
-          <div>
-            <table class="grid aiw-table" aria-label="采集结果列表">
-              <colgroup>
-                <col style="width:36px">
-                <col style="width:28%">
-                <col>
-                <col style="width:96px">
-                <col style="width:128px">
-              </colgroup>
-              <thead>
-                <tr>
-                  <th></th>
-                  <th>来源网页 / 采集窗口</th>
-                  <th>提取到的内容</th>
-                  <th>跟进状态</th>
-                  <th style="text-align:right">操作</th>
-                </tr>
-              </thead>
-              <tbody id="scraperRecordsRows"></tbody>
-            </table>
-          </div>
+        <div class="aiw-toolbar" style="background:var(--surface,#fff);border:1px solid var(--border);border-radius:12px;margin-bottom:14px;padding:10px 14px">
+          <input class="input" id="scraperRecSearch" type="search" style="width:260px;height:32px;font-size:12.5px" placeholder="搜索数据集名称、标题或关键词…">
+          <button class="btn icon" type="button" id="scraperRecRefreshBtn" title="刷新采集结果" aria-label="刷新采集结果"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+          <span class="sub-count" id="scraperRecordsCount" style="margin-left:auto;white-space:nowrap">共 0 个数据集</span>
         </div>
+        <div id="scraperDatasetList" style="display:flex;flex-direction:column;gap:12px"></div>
       </div>
     </section>

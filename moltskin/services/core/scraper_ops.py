@@ -856,8 +856,17 @@ def delete_record(record_id: str) -> bool:
 
 
 def _post_webhook_best_effort(webhook_url: str, payload: dict[str, Any]) -> None:
+    from . import webhooks
+
     clean = (webhook_url or "").strip()
     if not clean.startswith(("http://", "https://")):
+        return
+    if webhooks.is_im_bot_url(clean):
+        rec = payload.get("record") if isinstance(payload.get("record"), dict) else {}
+        src = str((rec or {}).get("source_url") or "")
+        data_preview = json.dumps((rec or {}).get("data") or payload, ensure_ascii=False)[:220]
+        msg = f"来源：{src}\n提取摘要：{data_preview}" if src else data_preview
+        webhooks.send_webhook(clean, "网页数据采集入库", msg, tag="Moltskin 数据采集", event="moltskin.scraper", extra=payload)
         return
     try:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

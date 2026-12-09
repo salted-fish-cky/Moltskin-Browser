@@ -79,6 +79,24 @@
               </div>
               <span class="hint" id="fTotpHint">支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。</span>
             </div>
+            <div class="field full">
+              <label for="fEmailProfile">关联接码邮箱窗口（收到邮件验证码自动读取填入）</label>
+              <div class="field-row">
+                <select class="select" id="fEmailProfile" style="flex:1">
+                  <option value="">不绑定接码邮箱窗口</option>
+                </select>
+                <button class="btn small" type="button" id="fNewEmailWinBtn">+ 新建邮箱窗口</button>
+              </div>
+              <span class="hint">仅展示邮箱类型窗口（Gmail / Outlook / Proton / Yahoo / 企业邮箱）；当网页弹出邮箱验证码输入框时会自动跨窗读码并拟人敲入。</span>
+            </div>
+            <div class="field full">
+              <label for="fSmsPhone">绑定自有手机号（通过企业短信 API / Webhook 自动收码填入）</label>
+              <div class="field-row">
+                <input class="input" id="fSmsPhone" dir="ltr" spellcheck="false" autocomplete="off" style="flex:1" placeholder="例如 +14155550199（留空则不绑定手机接码）">
+                <button class="btn small" type="button" id="fSmsGatewayBtn">配置短信网关</button>
+              </div>
+              <span class="hint">仅限绑定个人或企业自持合法号码；支持 SmsForwarder、iOS 快捷指令、企业内网 4G/5G 猫池 HTTP 接口或 Twilio 自动收码填入。</span>
+            </div>
           </div>
         </details>
         <details class="editor-section" id="profileBrowser" name="profile-sections">
@@ -1346,12 +1364,30 @@
         <span class="muted" id="awcSubMeta" style="font-size:12px">—</span>
         <span class="ops-badge" id="awcVerdictBadge">检测中</span>
       </div>
+      <div class="awc-score-grid">
+        <div class="awc-score-card">
+          <div class="awc-score-top"><span class="pf-sum-k">综合防封评分</span><span class="awc-score-tag" id="awcTotalTier">—</span></div>
+          <div class="awc-score-num"><span id="awcTotalScore">—</span><small>/100</small></div>
+          <div class="awc-score-bar"><i id="awcTotalBar"></i></div>
+        </div>
+        <div class="awc-score-card">
+          <div class="awc-score-top"><span class="pf-sum-k">IP 纯净度分</span><span class="awc-score-ref">Ping0 / IPQS</span></div>
+          <div class="awc-score-num"><span id="awcIpScore">—</span><small>/100</small></div>
+          <div class="awc-score-bar"><i id="awcIpBar"></i></div>
+        </div>
+        <div class="awc-score-card">
+          <div class="awc-score-top"><span class="pf-sum-k">指纹环境分</span><span class="awc-score-ref">BrowserScan</span></div>
+          <div class="awc-score-num"><span id="awcFpScore">—</span><small>/100</small></div>
+          <div class="awc-score-bar"><i id="awcFpBar"></i></div>
+        </div>
+      </div>
       <div class="pf-summary-bar">
         <div><div class="pf-sum-k">当前出口 IP</div><div class="pf-sum-v" id="awcExitIp">—</div></div>
         <div><div class="pf-sum-k">网络类型 / 运营商</div><div class="pf-sum-v" id="awcIspType">—</div></div>
         <div><div class="pf-sum-k">地区时区 · 延迟</div><div class="pf-sum-v" id="awcGeoLatency">—</div></div>
       </div>
       <div class="pf-check-list" id="awcChecksList"></div>
+      <div class="awc-ext-bar" id="awcExternalLinks" hidden></div>
     </div>
     <div class="foot" style="justify-content:flex-start">
       <button type="button" class="btn" id="awcRecheckBtn"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>重新检测</span></button>
@@ -1360,6 +1396,209 @@
         <button type="button" class="btn" data-close="aiWebCheckMask">关闭</button>
         <button type="button" class="btn primary" id="awcOpenWinBtn">打开窗口</button>
       </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 快捷绑定接码邮箱窗口弹窗 -->
+<dialog class="mask" id="quickEmailBindMask" aria-labelledby="quickEmailBindTitle">
+  <form class="modal" id="quickEmailBindForm" style="max-width:480px">
+    <div class="head">
+      <span id="quickEmailBindTitle">绑定接码邮箱窗口</span>
+      <button type="button" class="x" data-close="quickEmailBindMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+      <input type="hidden" id="qebTargetProfileId" value="">
+      <div class="muted" id="qebTargetLabel" style="font-size:12.5px"></div>
+      <div class="field">
+        <label for="qebEmailProfile">选择已登录的邮箱浏览器窗口</label>
+        <select class="select" id="qebEmailProfile"></select>
+        <span class="hint">支持 Gmail、Outlook、Proton、Yahoo 及企业邮箱窗口；收到邮件验证码时自动读取并填入当前窗口（休眠中的邮箱窗将静默唤醒读码后恢复休眠）。</span>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="qebNewEmailWinBtn" style="margin-right:auto">+ 新建邮箱窗口</button>
+      <button type="button" class="btn" data-close="quickEmailBindMask">取消</button>
+      <button type="submit" class="btn primary">保存绑定</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 企业自有短信 API / Webhook 接码配置弹窗 -->
+<dialog class="mask" id="smsGatewayMask" aria-labelledby="smsGatewayTitle">
+  <form class="modal" id="smsGatewayForm" style="width:min(560px, 95vw)">
+    <div class="head">
+      <span id="smsGatewayTitle">自有手机号与企业短信网关</span>
+      <button type="button" class="x" data-close="smsGatewayMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+      <input type="hidden" id="sgTargetProfileId" value="">
+      <div id="sgProfileBindWrap" hidden>
+        <div class="field">
+          <label for="sgProfilePhone" id="sgTargetProfileLabel">当前窗口绑定手机号</label>
+          <input class="input" id="sgProfilePhone" dir="ltr" spellcheck="false" autocomplete="off" placeholder="例如 +14155550199（清空保存即可解除绑定）">
+          <span class="hint">仅用于匹配您自有号码收到的登录/安全验证码，网页出现短信验证码框时将自动提取并拟人输入。</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="sgMode">短信网关接入方式（全局共享）</label>
+        <select class="select" id="sgMode">
+          <option value="webhook">Webhook 推送接收（SmsForwarder / iOS 快捷指令 / 网络猫池推送）</option>
+          <option value="custom_api">企业自有短信池 HTTP API 拉取（内网 4G/5G 猫池网关 / 自建接口）</option>
+          <option value="twilio">Twilio 企业云号码 API 拉取</option>
+        </select>
+      </div>
+
+      <div id="sgWebhookBox">
+        <div class="field">
+          <label for="sgWebhookUrl">本地接收 Webhook 接口地址</label>
+          <div class="field-row">
+            <input class="input mono" id="sgWebhookUrl" dir="ltr" readonly style="flex:1;font-size:12px">
+            <button class="btn small" type="button" id="sgCopyWebhookBtn">复制地址</button>
+            <button class="btn small" type="button" id="sgRotateKeyBtn">重置密钥</button>
+          </div>
+          <span class="hint">支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。</span>
+        </div>
+      </div>
+
+      <div id="sgCustomApiBox" hidden>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <div class="field">
+            <label for="sgApiUrl">企业短信池 GET 接口模板（支持 {phone} / {phone_digits} / {phone_e164}）</label>
+            <input class="input mono" id="sgApiUrl" dir="ltr" spellcheck="false" placeholder="例如 http://192.168.1.50:8080/api/sms?phone={phone}">
+          </div>
+          <div style="display:grid;grid-template-columns:150px 1fr;gap:8px">
+            <div class="field">
+              <label for="sgApiHeader">鉴权请求头</label>
+              <input class="input mono" id="sgApiHeader" dir="ltr" spellcheck="false" placeholder="Authorization">
+            </div>
+            <div class="field">
+              <label for="sgApiToken">接口密钥 Token（Fernet 本地加密）</label>
+              <input class="input" id="sgApiToken" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="可选，留空保持已存密钥不变">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="sgTwilioBox" hidden>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="field">
+            <label for="sgTwilioSid">Twilio Account SID</label>
+            <input class="input mono" id="sgTwilioSid" dir="ltr" spellcheck="false" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+          </div>
+          <div class="field">
+            <label for="sgTwilioToken">Twilio Auth Token（Fernet 本地加密）</label>
+            <input class="input" id="sgTwilioToken" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="留空保持已存 Token 不变">
+          </div>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <strong style="font-size:12.5px">最近收到的验证码短信</strong>
+          <div style="display:flex;gap:6px">
+            <button class="btn small" type="button" id="sgTestBtn">测试收码</button>
+            <button class="btn small" type="button" id="sgClearMsgsBtn">清空记录</button>
+          </div>
+        </div>
+        <div id="sgRecentList" style="display:flex;flex-direction:column;gap:6px;max-height:168px;overflow:auto"></div>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="smsGatewayMask">取消</button>
+      <button type="submit" class="btn primary">保存配置</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- AI 防封环境统一导入与导出弹窗（自动解析 · 指纹覆盖优先 · 跨机迁移） -->
+<dialog class="mask" id="aiWebIoMask" aria-labelledby="aiWebIoTitle">
+  <div class="modal" style="width:min(550px, 95vw)">
+    <div class="head">
+      <span id="aiWebIoTitle">导入 / 导出 AI 防封环境</span>
+      <button type="button" class="x" data-close="aiWebIoMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+      <input type="hidden" id="aiIoTargetId" value="">
+      <div class="seg" role="tablist" aria-label="切换导入或导出模式" style="align-self:flex-start">
+        <button type="button" class="active" role="tab" aria-selected="true" id="aiIoTabImport" data-ai-io-tab="import">导入环境</button>
+        <button type="button" role="tab" aria-selected="false" id="aiIoTabExport" data-ai-io-tab="export">导出环境</button>
+      </div>
+
+      <!-- 导入面板 -->
+      <div id="aiIoImportPane">
+        <div style="display:flex;flex-direction:column;gap:11px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="file" id="awiFileInput" accept=".json,.txt,application/json" hidden>
+              <button type="button" class="btn small" id="awiChooseFileBtn"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>选择环境包 / Cookie 文件</span></button>
+              <span class="muted" id="awiFileName" style="font-size:12px">支持粘贴或上传，自动解析识别</span>
+            </div>
+            <div id="awiFallbackPlatWrap" hidden>
+              <select class="select" id="awiFallbackPlat" aria-label="默认归属 AI 平台" style="width:auto;height:30px;font-size:12px">
+                <option value="claude">归属平台：Claude</option>
+                <option value="chatgpt">归属平台：ChatGPT</option>
+                <option value="gemini">归属平台：Gemini</option>
+                <option value="grok">归属平台：Grok</option>
+                <option value="perplexity">归属平台：Perplexity</option>
+                <option value="deepseek">归属平台：DeepSeek</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="awiJsonText">粘贴环境配置码或 Cookie（自动解析指纹、代理与登录态）</label>
+            <textarea class="input mono" id="awiJsonText" rows="5" dir="ltr" spellcheck="false" style="font-size:12px" placeholder="直接粘贴另一台设备复制的 AI 环境配置码、moltskin-profiles.json 或 Cookie 内容，系统将自动解析…"></textarea>
+          </div>
+
+          <div id="awiParsePreview" style="padding:9px 11px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);font-size:12px;color:var(--muted);line-height:1.55">
+            等待粘贴或选择文件后自动解析环境参数…
+          </div>
+
+          <div class="field">
+            <label for="awiConflictMode">已有窗口与指纹处理策略</label>
+            <select class="select" id="awiConflictMode">
+              <option value="overwrite" selected>已有指纹/窗口时以导入为准直接覆盖（保持跨机完全一致）</option>
+              <option value="create_new">保留现有窗口，另建新窗口</option>
+            </select>
+          </div>
+
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text);cursor:pointer">
+            <span>跨系统自动适配本机硬件画像（同系统保持 1:1 相同指纹；仅 Mac 与 Windows 互迁时开启）</span>
+            <input class="mem-switch" type="checkbox" id="awiAdaptOs">
+          </label>
+        </div>
+      </div>
+
+      <!-- 导出面板 -->
+      <div id="aiIoExportPane" hidden>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="field">
+            <label for="aweScopeSelect">选择要导出的 AI 防封环境</label>
+            <select class="select" id="aweScopeSelect"></select>
+          </div>
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text);cursor:pointer">
+            <span>包含绑定代理配置与密码（新设备免重填代理，自动恢复固定 IP 锁）</span>
+            <input class="mem-switch" type="checkbox" id="aweIncludeProxy" checked>
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text);cursor:pointer">
+            <span>包含浏览器登录态 Cookie（新设备导入后免重新登录）</span>
+            <input class="mem-switch" type="checkbox" id="aweIncludeCookies" checked>
+          </label>
+          <span class="hint">在另一台电脑打开「导入 / 导出环境」直接粘贴或选择文件，即可将目标窗口覆盖为完全相同的指纹、代理与登录态。</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot" id="aiIoImportFoot">
+      <button type="button" class="btn" data-close="aiWebIoMask">取消</button>
+      <button type="button" class="btn primary" id="awiSubmitBtn"><svg class="i" aria-hidden="true"><use href="#i-import"/></svg><span>立即导入并应用</span></button>
+    </div>
+    <div class="foot" id="aiIoExportFoot" hidden>
+      <button type="button" class="btn" data-close="aiWebIoMask">取消</button>
+      <button type="button" class="btn" id="aweCopyBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制环境配置码</span></button>
+      <button type="button" class="btn primary" id="aweDownloadBtn"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>下载 .json 环境包</span></button>
     </div>
   </div>
 </dialog>

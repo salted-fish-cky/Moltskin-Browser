@@ -157,6 +157,80 @@ function presetScreenSize(preview) {
   return typeof size === "string" && /^[1-9]\d*[x×][1-9]\d*$/.test(size) ? size : null;
 }
 
+const BARE_BRAND_RULES = [
+  [/\b(cli-)?github\b/, "b-github", "#181717"],
+  [/\b(cli-)?(xhs|xiaohongshu)\b|小红书/, "b-xiaohongshu", "#FF2442"],
+  [/\b(cli-)?(amz|amazon)\b|亚马逊/, "b-amazon-color", "#FF9900"],
+  [/\b(cli-)?(hn|hacker\s?news|ycombinator)\b/, "b-ycombinator", "#FF6600"],
+  [/\b(cli-)?(bili|bilibili)\b|b站/, "b-bilibili", "#00A1D6"],
+  [/\b(cli-)?(douyin|tiktok|tiktok_shop)\b|抖音/, "b-tiktok-color", "#09090b"],
+  [/\b(cli-)?(yt|youtube)\b/, "b-youtube", "#FF0000"],
+  [/\b(cli-)?(ig|instagram)\b/, "b-instagram", "#E4405F"],
+  [/\b(cli-)?reddit\b/, "b-reddit", "#FF4500"],
+  [/\b(cli-)?linkedin\b/, "b-linkedin", "#0A66C2"],
+  [/\b(cli-)?(fb|facebook)\b/, "b-facebook", "#0866FF"],
+  [/\b(cli-)?discord\b/, "b-discord", "#5865F2"],
+  [/\b(cli-)?telegram\b/, "b-telegram", "#26A5E4"],
+  [/\b(cli-)?pinterest\b/, "b-pinterest", "#E60023"],
+  [/\b(cli-)?threads\b/, "b-threads", "#09090b"],
+  [/\bchatgpt\b|\bopenai\b/, "b-chatgpt", "#0d0d0d"],
+  [/\bclaude\b/, "b-claude", "#D97757"],
+  [/\bgemini\b/, "b-gemini-color", "#4285F4"],
+  [/\bgrok\b/, "b-grok", "#09090b"],
+  [/\bperplexity\b/, "b-perplexity", "#20808D"],
+  [/\bdeepseek\b/, "b-deepseek", "#4D6BFE"],
+  [/\b(cli-x|twitter)\b|^x$|^x\s*[·\-]/, "b-x", "#09090b"],
+  [/\bshopify\b/, "b-shopify", "#5E8E3E"],
+  [/\bshopee\b/, "b-shopee", "#EE4D2D"],
+  [/\btemu\b/, "b-temu", "#FB7701"],
+  [/\bebay\b/, "b-ebay", "#0064D2"],
+  [/\betsy\b/, "b-etsy", "#F1641E"],
+  [/\bwalmart\b/, "b-walmart", "#0071CE"],
+  [/\bgoogle\b|\bgmail\b/, "b-google", "#4285F4"],
+  [/\boutlook\b/, "b-outlook", "#0078D4"],
+  [/\bproton(mail)?\b/, "b-protonmail", "#6D4AFF"],
+  [/\byahoo\b/, "b-yahoo", "#6001D2"],
+];
+
+function matchBareBrandSpec(input) {
+  const candidates = [];
+  if (typeof input === "string") {
+    candidates.push(input);
+  } else if (input && typeof input === "object") {
+    if (input.name) candidates.push(String(input.name));
+    if (Array.isArray(input.social_platforms)) candidates.push(...input.social_platforms.map(String));
+    if (input.social_platform) candidates.push(...String(input.social_platform).split(","));
+  }
+  for (const raw of candidates) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    const low = s.toLowerCase();
+    for (const [re, sym, color] of BARE_BRAND_RULES) {
+      if (re.test(low)) return { kind: "brand", sym, color };
+    }
+    if (/数据采集|采集|scraper|crawler|collect|^cli[-_\s]/i.test(s)) {
+      return { kind: "cli" };
+    }
+  }
+  return null;
+}
+
+window.bareBrandMarkHtml = function bareBrandMarkHtml(input, cls = "mem-row-ico is-bare", fallbackNeutral = true) {
+  const hit = matchBareBrandSpec(input);
+  if (hit?.kind === "brand") {
+    return `<span class="${cls}" style="color:${hit.color}" aria-hidden="true"><svg class="brand-ico"><use href="#${hit.sym}"/></svg></span>`;
+  }
+  if (hit?.kind === "cli") {
+    return `<span class="${cls}" style="color:#27272a" aria-hidden="true"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><polyline points="7 10 10.5 13 7 16"/><line x1="13" y1="16" x2="17" y2="16"/></svg></span>`;
+  }
+  if (!fallbackNeutral) return "";
+  return `<span class="${cls} is-neutral-bare" aria-hidden="true"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M2.5 9h19"/><path d="M6 6.5h.01M9 6.5h.01"/></svg></span>`;
+};
+
+function profileRowIconHtml(p) {
+  return window.bareBrandMarkHtml(p, "profile-row-ico", false);
+}
+
 function lastOpenedHtml(value) {
   if (!value) return '<span class="dim">从未打开</span>';
   const date = new Date(value);
@@ -185,6 +259,7 @@ function rowHtml(p, index) {
     <td class="profile-identity">
       <div class="cell-name">
         <div class="cell-name-top">
+          ${profileRowIconHtml(p)}
           <button type="button" class="txt" data-action="detail" data-id="${p.id}" aria-haspopup="dialog" title="${esc(p.name)}">${esc(p.name)}</button>
           ${agentControlBadge(p)}
         </div>
@@ -250,7 +325,7 @@ function cardHtml(p) {
       <input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}">
       <div class="grow">
         <button type="button" class="env-card-name" data-action="detail" data-id="${p.id}" aria-haspopup="dialog">${esc(p.name)}</button>
-        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块">${esc(moduleLabelsText(p))}</button>${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}</div>
+        <div class="env-card-sub">${engineName(p)} · <button type="button" class="card-group-link" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块">${esc(moduleLabelsText(p))}</button>${(parseProfilePlatforms(p).length > 0 || p.account_username) && !p.has_account_password ? ` · <button type="button" class="cred-pending-pill" data-action="edit-credentials" data-id="${p.id}" title="点击填写该窗口的账号与密码">账号密码待输入中</button>` : ""}${p.email_profile_id && typeof formatBoundEmailBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}">${esc(formatBoundEmailBadgeLabel(p))}</button>` : ""}${p.sms_phone && typeof formatBoundSmsBadgeLabel === "function" ? ` · <button type="button" class="mini-act" data-action="bound-sms-menu" data-id="${p.id}">${esc(formatBoundSmsBadgeLabel(p))}</button>` : ""}</div>
       </div>
       ${statusHtml(p)}
     </div>
@@ -636,6 +711,31 @@ async function handleProfileAction(e) {
     return;
   }
   if (action === "copy-totp") return copyProfileTotp(id);
+  if (action === "bound-email-menu") {
+    const p = state.profiles.find((x) => x.id === id);
+    if (!p || !p.email_profile_id) return window.openQuickEmailBindModal(id);
+    const ep = state.profiles.find((x) => x.id === p.email_profile_id);
+    const epTitle = ep ? `${ep.name}${ep.account_username ? " · " + ep.account_username : ""}` : (p.email_profile_name || "绑定的邮箱窗口");
+    openPop(el, `
+      <div class="pop-title">${esc(epTitle)}</div>
+      <button data-cmd="autofill-email-otp" data-id="${esc(id)}">${icon("at")}读取最新邮件验证码并填入</button>
+      ${ep ? `<button data-cmd="start" data-id="${esc(ep.id)}">${icon("play")}打开该邮箱窗口</button>` : ""}
+      <button data-cmd="quick-bind-email" data-id="${esc(id)}">${icon("edit")}更换 / 解绑接码邮箱窗</button>
+    `);
+    return;
+  }
+  if (action === "autofill-email-otp") return window.autofillProfileEmailOtp(id);
+  if (action === "bound-sms-menu") {
+    const p = state.profiles.find((x) => x.id === id);
+    if (!p || !p.sms_phone) return window.openSmsGatewayModal(id);
+    openPop(el, `
+      <div class="pop-title">${esc(`绑定手机 · ${p.sms_phone}`)}</div>
+      <button data-cmd="autofill-sms-otp" data-id="${esc(id)}">${icon("bolt")}读取最新短信验证码并填入</button>
+      <button data-cmd="quick-bind-sms" data-id="${esc(id)}">${icon("sliders")}更换手机号 / 配置短信网关</button>
+    `);
+    return;
+  }
+  if (action === "autofill-sms-otp") return window.autofillProfileSmsOtp(id);
   if (action === "autofill") return autofillProfileLogin(id);
   if (action === "start") return startProfile(id);
   if (action === "stop") return stopProfile(id);
@@ -670,6 +770,10 @@ function openRowMenu(anchor, id) {
     <button data-cmd="detail" data-id="${id}">${icon("finger")}查看详情</button>
     ${hasCreds ? `<button data-cmd="autofill" data-id="${id}" ${running ? "" : "disabled"}>${icon("shield")}一键仿真填入账密/2FA</button>` : ""}
     ${p.has_totp ? `<button data-cmd="copy-totp" data-id="${id}">${icon("copy")}复制 2FA 动态码</button>` : ""}
+    ${p.email_profile_id ? `<button data-cmd="autofill-email-otp" data-id="${id}">${icon("at")}读取邮箱验证码并填入</button>` : ""}
+    <button data-cmd="quick-bind-email" data-id="${id}">${icon("at")}${p.email_profile_id ? "更换/解绑接码邮箱窗" : "绑定接码邮箱窗口"}</button>
+    ${p.sms_phone ? `<button data-cmd="autofill-sms-otp" data-id="${id}">${icon("bolt")}读取短信验证码并填入</button>` : ""}
+    <button data-cmd="quick-bind-sms" data-id="${id}">${icon("sliders")}${p.sms_phone ? "更换手机号 / 短信网关" : "绑定手机号 / 短信网关"}</button>
     <button data-cmd="paste-human" data-id="${id}" ${running ? "" : "disabled"}>${icon("bolt")}仿真人工输入文本</button>
     <button data-cmd="warmup" data-id="${id}">${icon("cookie")}Cookie Robot 自动养号</button>
     ${running ? `<button data-cmd="hibernate" data-id="${id}">${icon("layers")}休眠省内存（保留标签页）</button>` : ""}
@@ -679,6 +783,7 @@ function openRowMenu(anchor, id) {
     <button data-cmd="quick-module" data-id="${id}">${icon("folder")}设置所属模块</button>
     <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}修改代理</button>
     <button data-cmd="duplicate" data-id="${id}">${icon("copy")}复制环境</button>
+    <button data-cmd="export-one" data-id="${id}">${icon("export")}导出指纹与配置</button>
     <button data-cmd="randomize-chromium" data-id="${id}" ${running ? "disabled" : ""}>${icon("shuffle")}重新生成自洽画像</button>
     <div class="sep"></div>
     <button data-cmd="trash" data-id="${id}">${icon("trash")}移入回收站</button>`;
@@ -701,11 +806,16 @@ pop.addEventListener("click", async (e) => {
   if (cmd === "quick-proxy") return openQuickProxyModal(id);
   if (cmd === "autofill") return autofillProfileLogin(id);
   if (cmd === "copy-totp") return copyProfileTotp(id);
+  if (cmd === "autofill-email-otp") return window.autofillProfileEmailOtp(id);
+  if (cmd === "quick-bind-email") return window.openQuickEmailBindModal(id);
+  if (cmd === "autofill-sms-otp") return window.autofillProfileSmsOtp(id);
+  if (cmd === "quick-bind-sms") return window.openSmsGatewayModal(id);
   if (cmd === "paste-human") return openPasteHumanModal(id);
   if (cmd === "warmup") return openWarmupModal([id]);
   if (cmd === "hibernate" && typeof window.hibernateWindowById === "function") return window.hibernateWindowById(id);
   if (cmd === "toggle-pin-resident" && typeof window.togglePinResidentById === "function") return window.togglePinResidentById(id);
   if (cmd === "duplicate") return duplicateProfile(id);
+  if (cmd === "export-one") return exportProfiles([id]);
   if (cmd === "trash") return trashProfile(id);
   if (cmd === "randomize-chromium") {
     const ok = await askConfirm({
@@ -1604,6 +1714,11 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   if ($("fTags")) $("fTags").value = (p?.tags || []).join(", ");
   $("fRemark").value = p?.remark || "";
   initSocialCredDrafts(p, credPlatform);
+  if ($("fEmailProfile") && typeof window.buildEmailProfileOptionsHtml === "function") {
+    $("fEmailProfile").innerHTML = window.buildEmailProfileOptionsHtml(id || "", p?.email_profile_id || "");
+    $("fEmailProfile").value = p?.email_profile_id || "";
+  }
+  if ($("fSmsPhone")) $("fSmsPhone").value = p?.sms_phone || "";
   updateSocialSummary();
   $("fStartupPage").value = p?.startup_page || "default";
   $("fStartupUrls").value = (p?.startup_urls || []).join("\n");
@@ -1754,6 +1869,8 @@ $("confirmProfile").onclick = async () => {
     social_platform: $("fSocialPlatform").value,
     social_custom_platforms: customSocialPlatforms.map((x) => ({ key: x.key, label: x.label, url: x.url })),
     account_username: primaryDraft.username,
+    email_profile_id: $("fEmailProfile")?.value || null,
+    sms_phone: ($("fSmsPhone")?.value || "").trim(),
     tags: ($("fTags")?.value || "").split(",").map((x) => x.trim()).filter(Boolean),
   };
   if (primaryDraft.password) payload.account_password = primaryDraft.password;

@@ -369,8 +369,63 @@ def _webgpu_profile(webgl_preset: str) -> tuple[str, str, str] | None:
     return vendor_id, architecture, label
 
 
+_DEVICE_NOISE_SALT_CACHE: tuple[Path, str] | None = None
+
+
+def device_noise_salt() -> str:
+    """Return a persistent per-install 128-bit cryptographic salt stored in DATA_DIR.
+
+    Ensures two different devices/users never share identical Canvas, Audio,
+    ClientRects, or Hardware anti-correlation seeds even when using default
+    starter profile IDs (e.g. `pf_starter_soc_01`), while remaining 100% stable
+    across restarts on the same installation.
+    """
+    global _DEVICE_NOISE_SALT_CACHE
+    salt_path = (config.DATA_DIR / "device_noise.salt").resolve()
+    if _DEVICE_NOISE_SALT_CACHE is not None:
+        cached_path, cached_val = _DEVICE_NOISE_SALT_CACHE
+        if cached_path == salt_path and salt_path.is_file():
+            return cached_val
+
+    try:
+        raw = salt_path.read_text(encoding="utf-8").strip()
+        if len(raw) >= 16:
+            _DEVICE_NOISE_SALT_CACHE = (salt_path, raw)
+            return raw
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+    fresh = os.urandom(16).hex()
+    try:
+        salt_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(salt_path, flags, 0o600)
+        try:
+            os.write(fd, (fresh + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+        _DEVICE_NOISE_SALT_CACHE = (salt_path, fresh)
+        return fresh
+    except FileExistsError:
+        try:
+            existing = salt_path.read_text(encoding="utf-8").strip()
+            if existing:
+                _DEVICE_NOISE_SALT_CACHE = (salt_path, existing)
+                return existing
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+    _DEVICE_NOISE_SALT_CACHE = (salt_path, fresh)
+    return fresh
+
+
 def _noise_seed(scope: str, profile_id: str) -> int:
-    digest = hashlib.sha256((f"moltskin-{scope}-noise:" + profile_id).encode()).digest()
+    salt = device_noise_salt()
+    digest = hashlib.sha256(f"moltskin-{scope}-noise:{salt}:{profile_id}".encode()).digest()
     return int.from_bytes(digest[:4], "big") or 1
 
 

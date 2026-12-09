@@ -7,7 +7,7 @@
 ### 面向多账号与 AI Agent 的开源指纹浏览器
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta"><img src="https://img.shields.io/badge/版本-v0.13.0--beta-2563eb?style=flat-square" alt="v0.13.0-beta"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta"><img src="https://img.shields.io/badge/版本-v0.14.0--beta-2563eb?style=flat-square" alt="v0.14.0-beta"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
@@ -64,17 +64,17 @@
 
 > **当前阶段、适用场景与内置安全护栏（Beta）**：Moltskin 面向**合规的多区域品牌/店铺管理、代运营机构客户账号物理隔离、本地化 QA 测试、隐私防追踪浏览以及 AI Agent 独立沙盒研发**。产品默认开启**高危发布/提交人工审批拦截**、**不内置任何 CAPTCHA 破解或绕过功能**、本地密码库/2FA 为**完全可选模块**（高价值账号可继续使用 1Password / 硬件密钥），且**零云端同步与零遥测上报**。请在使用时遵守所在地法律法规及目标平台服务条款。本项目尚未经过独立第三方安全审计，详见 [chromium/fingerprint-coverage.md](../../chromium/fingerprint-coverage.md)、[chromium/UPSTREAM_SLA.md](../../chromium/UPSTREAM_SLA.md) 与 [SECURITY.md](../../SECURITY.md)。
 
-## 下载中心（`v0.13.0-beta`）
+## 下载中心（`v0.14.0-beta`）
 
-**macOS（Apple Silicon）** 与 **Windows（x64）** 桌面端安装包均已统一发布在同一 [`v0.13.0-beta`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta) Release 页面，默认内置 Chromium `159.0.8154.59` 内核，开箱即用。
+**macOS（Apple Silicon）** 与 **Windows（x64）** 桌面端安装包均已统一发布在同一 [`v0.14.0-beta`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta) Release 页面，默认内置 Chromium `159.0.8154.59` 内核，开箱即用。
 
-### 桌面客户端（`v0.13.0-beta` · 内置 Chromium `159.0.8154.59`）
+### 桌面客户端（`v0.14.0-beta` · 内置 Chromium `159.0.8154.59`）
 
 | 平台 | 安装形态 | 直链下载 | 说明与校验 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` | [`Moltskin-0.13.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg) (`225 MB`) | Developer ID 签名 + Apple 公证 · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | 安装向导 `.exe` | [`Moltskin-0.13.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Setup-x64.exe) (`164 MB`) | Windows 10/11 Inno Setup 6 安装包 · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/SHA256SUMS.txt) |
-| **Windows (`x64`)** | 免安装便携 `.zip` | [`Moltskin-0.13.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Windows-x64.zip) (`240 MB`) | 解压至无空格英文目录运行 `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/SHA256SUMS.txt) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` | [`Moltskin-0.14.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg) (`225 MB`) | Developer ID 签名 + Apple 公证 · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg.sha256) |
+| **Windows (`x64`)** | 安装向导 `.exe` | [`Moltskin-0.14.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Setup-x64.exe) (`164 MB`) | Windows 10/11 Inno Setup 6 安装包 · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/SHA256SUMS.txt) |
+| **Windows (`x64`)** | 免安装便携 `.zip` | [`Moltskin-0.14.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Windows-x64.zip) (`240 MB`) | 解压至无空格英文目录运行 `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | 源码编译 | [`chromium/build_linux.py`](../../chromium/build_linux.py) | 从源码编译定制 Chromium `159` 与 Python 运行时 |
 
 ### 独立多版本 Chromium 内核（[`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels)）
@@ -91,8 +91,8 @@
 
 | 平台 | 当前发布状态 | 内核与分发形态 | 当前验证范围 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta（`v0.13.0-beta`）** | 10 组正交补丁 Chromium `159` / `158` / `156` · Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `31/31` C++ 能力探针 + `101/101` 原生验收证据包已随 [v0.13.0-beta](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta) 发布 |
-| **Windows (`x64`)** | **Beta（`v0.13.0-beta`）** | 10 组正交补丁 Chromium `159` / `158` / `156` · Inno Setup `.exe` 与便携 `.zip`（未签名） | Windows `159` / `158` / `156` 三代真机内核与客户端安装包已随 [`v0.13.0-beta`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta) 及 [`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels) 发布（附 `SHA256SUMS.txt`） |
+| **macOS (`arm64`)** | **Beta（`v0.14.0-beta`）** | 10 组正交补丁 Chromium `159` / `158` / `156` · Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `31/31` C++ 能力探针 + `101/101` 原生验收证据包已随 [v0.14.0-beta](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta) 发布 |
+| **Windows (`x64`)** | **Beta（`v0.14.0-beta`）** | 10 组正交补丁 Chromium `159` / `158` / `156` · Inno Setup `.exe` 与便携 `.zip`（未签名） | Windows `159` / `158` / `156` 三代真机内核与客户端安装包已随 [`v0.14.0-beta`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta) 及 [`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels) 发布（附 `SHA256SUMS.txt`） |
 | **Linux (`x86_64`)** | **Beta（源码）** | 10 组正交补丁 Chromium `159.0.8154.59` · 通过 `chromium/build_linux.py` 从源码编译 | GitHub Actions CI 仅运行 Ubuntu 离线 Lint、字节码编译与单元测试（CI 不编 Chromium） |
 
 ---
@@ -315,13 +315,13 @@ with MoltskinClient() as client:
 
 ## 快速开始
 
-### 方式一：macOS Apple Silicon `.dmg`（`v0.13.0-beta`，Developer ID 签名与 Apple 公证）
-1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta) 下载 [`Moltskin-0.13.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-macOS-arm64.dmg)（同页附带 `.sha256`、`build-manifest.json` 与 101 项原生验收证据包）。
+### 方式一：macOS Apple Silicon `.dmg`（`v0.14.0-beta`，Developer ID 签名与 Apple 公证）
+1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta) 下载 [`Moltskin-0.14.0-beta-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-macOS-arm64.dmg)（同页附带 `.sha256`、`build-manifest.json` 与 101 项原生验收证据包）。
 2. 打开镜像，将 **`Moltskin`** 拖入 **`Applications`**。
 3. 在「应用程序」中启动 **`Moltskin`**（可在「设置 → 外观与语言」切换 20 种界面语言）。
 
-### 方式二：Windows 10 / 11 x64（`v0.13.0-beta`，安装向导 `.exe` 或便携 `.zip`）
-1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.13.0-beta) 下载 [`Moltskin-0.13.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Setup-x64.exe)（安装版）或 [`Moltskin-0.13.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.13.0-beta/Moltskin-0.13.0-beta-Windows-x64.zip)（免安装便携版，默认内置 Chromium `159.0.8154.59`，可在 **设置 → 内核管理** 一键切换 `158` / `156`）。
+### 方式二：Windows 10 / 11 x64（`v0.14.0-beta`，安装向导 `.exe` 或便携 `.zip`）
+1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v0.14.0-beta) 下载 [`Moltskin-0.14.0-beta-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Setup-x64.exe)（安装版）或 [`Moltskin-0.14.0-beta-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v0.14.0-beta/Moltskin-0.14.0-beta-Windows-x64.zip)（免安装便携版，默认内置 Chromium `159.0.8154.59`，可在 **设置 → 内核管理** 一键切换 `158` / `156`）。
 2. 直接运行安装向导，或解压 `.zip` 至无中文和空格的可写目录后运行 **`Moltskin.exe`**（升级时保留 `data\` 目录可继承环境）。
 
 ### 方式三：从源码运行（macOS / Windows / Linux）

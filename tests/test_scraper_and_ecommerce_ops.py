@@ -822,7 +822,7 @@ def test_scraper_capture_live_window_and_store_protection(api, monkeypatch):
         "按关键词搜索",
         "抓目录子链接",
         "AI 按要求自由提取",
-        "导出 Markdown",
+        "导出全部 Excel",
     ):
         assert expected in html
     for forbidden in ("零 Runtime.enable", "无痕隔离域", "运行波次", "轮转数据采集工作台", "提取网页快照", 'id="page-scraper-live"'):

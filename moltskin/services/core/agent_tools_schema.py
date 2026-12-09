@@ -20,6 +20,8 @@ READ_ONLY_TOOLS = frozenset(
         "run_scrape",
         "export_data_table",
         "create_profile",
+        "list_calendar_posts",
+        "check_proxy_purity",
     }
 )
 
@@ -551,6 +553,149 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["profile_id", "steps"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_calendar_posts",
+            "description": "查询「定时发帖日历」中的已有排期（可按月份 YYYY-MM、目标窗口或状态筛选），用于查看空档时间、避免撞车或核对已排入的内容。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "month": {"type": "string", "description": "可选：月份，格式 YYYY-MM，如 2026-12"},
+                    "profile_id": {"type": "string", "description": "可选：只查看指定窗口的排期"},
+                    "status": {"type": "string", "enum": ["all", "scheduled", "pending_approval", "completed", "failed", "cancelled"], "description": "可选：状态筛选"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "schedule_calendar_post",
+            "description": (
+                "将用户发来的主题（title）、正文（content_body）、视频/图片素材（media_urls）和目标窗口（profile_id 或多窗口 profile_ids）直接排入「定时发帖日历」。"
+                "当用户拖入或附带视频/图片并交代发帖主题、文案、时间和窗口时，优先直接调用此工具排期；支持多窗口一稿多发并自动错峰。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string", "description": "单个目标窗口 ID（与 profile_ids 二选一）"},
+                    "profile_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "多个目标窗口 ID（用于一稿多发自动错峰排期）",
+                    },
+                    "platform": {
+                        "type": "string",
+                        "description": "社媒平台，如 TikTok、X、Instagram、YouTube、Xiaohongshu、Douyin、Bilibili、Threads、Reddit、LinkedIn、Facebook、Pinterest；留空自动按窗口绑定平台识别",
+                    },
+                    "title": {"type": "string", "description": "发帖主题 / 标题（必填）"},
+                    "content_body": {"type": "string", "description": "发帖正文与 #标签"},
+                    "media_urls": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "视频或图片素材列表（用户上传后附带的 /api/v1/social-ops/media/... URL 或本地文件路径）",
+                    },
+                    "scheduled_at": {"type": "string", "description": "计划发布时间（按本机时间），格式 YYYY-MM-DDTHH:MM，如 2026-12-09T20:00"},
+                    "publish_mode": {"type": "string", "enum": ["auto", "draft"], "description": "发布方式：auto=到点全自动发布，draft=仅备好草稿保留窗口待人工确认（默认 auto）"},
+                    "stagger_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "description": "多窗口一稿多发时每窗错峰间隔分钟数（默认 15）"},
+                    "jitter_minutes": {"type": "integer", "minimum": 0, "maximum": 180, "description": "随机时间偏移 ±分钟（默认 10，防准点机器人特征）"},
+                    "swap_out_after": {"type": "boolean", "description": "发完后是否自动休眠省内存（默认 true）"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_calendar_post",
+            "description": "管理已有「定时发帖日历」排期：修改发布时间/标题/正文（update）、删除排期（delete）、立即执行（run_now）、一键紧急暂停所有待发（emergency_pause）或恢复已暂停排期（resume_paused）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["update", "delete", "run_now", "emergency_pause", "resume_paused"]},
+                    "task_id": {"type": "string", "description": "排期任务 ID（update / delete / run_now 必填，可先调用 list_calendar_posts 获取）"},
+                    "scheduled_at": {"type": "string", "description": "update 时新的计划发布时间 YYYY-MM-DDTHH:MM"},
+                    "title": {"type": "string", "description": "update 时新的标题"},
+                    "content_body": {"type": "string", "description": "update 时新的正文"},
+                    "publish_mode": {"type": "string", "enum": ["auto", "draft"], "description": "update 时新的发布模式"},
+                    "status": {"type": "string", "enum": ["scheduled", "draft", "cancelled"], "description": "update 时新的状态"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_verification_code",
+            "description": "自动读取目标窗口绑定的「接码邮箱窗口」或「自有短信网关手机号」中的最新验证码，并可自动填入当前登录页验证码输入框。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string", "description": "需要接收验证码的目标浏览器窗口 ID"},
+                    "channel": {"type": "string", "enum": ["auto", "email", "sms"], "description": "接码渠道：auto（自动按窗口绑定优先邮箱/短信）、email 或 sms"},
+                    "auto_fill": {"type": "boolean", "description": "是否自动填入目标窗口页面上的验证码输入框（默认 true）"},
+                },
+                "required": ["profile_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_proxy_purity",
+            "description": "检测代理 IP 或本机系统网络的连通性、出口国家、网络类型（原生家宽/移动蜂窝/本土宽带/机房 IP）以及 0-100 真人/机器纯净度打分。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string", "description": "可选：检测指定窗口当前绑定的代理 IP"},
+                    "proxy_id": {"type": "string", "description": "可选：检测代理池中指定代理节点 ID"},
+                    "target": {"type": "string", "enum": ["proxy", "direct"], "description": "设为 direct 时直接检测本机系统网络公网出口 IP"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ai_window_manage",
+            "description": "管理「AI 防封稳定窗口」（Claude / ChatGPT / Gemini / Grok / Perplexity / DeepSeek）：一键新建防封窗口（create）、体检单个窗口 IP+指纹双维度打分（audit）或体检全部 AI 窗口（audit_all）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "audit", "audit_all"]},
+                    "platform": {"type": "string", "enum": ["claude", "chatgpt", "gemini", "grok", "perplexity", "deepseek", "all"], "description": "AI 平台"},
+                    "profile_id": {"type": "string", "description": "audit 时必填的目标窗口 ID"},
+                    "name": {"type": "string", "description": "create 时自定义窗口名称（可选）"},
+                    "fp_mode": {"type": "string", "enum": ["pure_native", "isolated_persona"], "description": "create 时指纹策略：pure_native=纯净真机防降智，isolated_persona=微噪隔离防关联"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_recurring_schedule",
+            "description": "在「定时任务」模块创建一条自动定时调度（支持每日/多时段/固定间隔/单次，可执行养号、AI 指令、启动、休眠、关闭或代理批量检测）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "定时任务名称，如「每日早9点美区号养号」"},
+                    "action": {"type": "string", "enum": ["warmup", "ai_agent", "launch", "hibernate", "stop", "check_proxies"], "description": "执行动作类型"},
+                    "mode": {"type": "string", "enum": ["daily", "interval", "once"], "description": "触发周期（默认 daily）"},
+                    "time_of_day": {"type": "string", "description": "daily 触发时间 HH:MM（如 09:00）"},
+                    "interval_minutes": {"type": "integer", "minimum": 5, "maximum": 1440, "description": "interval 触发间隔分钟数"},
+                    "target_ids": {"type": "array", "items": {"type": "string"}, "description": "目标窗口 ID 列表（不填则作用于全部窗口）"},
+                    "agent_prompt": {"type": "string", "description": "action=ai_agent 时让 AI 定时执行的自然语言指令"},
+                    "post_action": {"type": "string", "enum": ["hibernate", "keep_open", "close"], "description": "执行完毕后窗口处理方式（默认 hibernate 省内存）"},
+                },
+                "required": ["name", "action"],
             },
         },
     },

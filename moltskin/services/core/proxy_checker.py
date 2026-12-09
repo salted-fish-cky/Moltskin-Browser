@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ipaddress import ip_address
+import os
 from threading import Lock
 import time
 from typing import Any
@@ -29,7 +30,7 @@ PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
         "https://checkip.amazonaws.com",
     ),
     "ipapi": (
-        "http://ip-api.com/json/?fields=status,countryCode,regionName,city,lat,lon,timezone,query",
+        "http://ip-api.com/json/?fields=status,countryCode,regionName,city,lat,lon,timezone,query,isp,org,as,hosting,proxy,mobile",
         "https://ipinfo.io/json",
         "https://api64.ipify.org?format=json",
     ),
@@ -108,18 +109,137 @@ _DATACENTER_KEYWORDS: tuple[str, ...] = (
     "alibaba", "aliyun", "tencent", "oracle", "datacamp", "m247", "tzulo", "psychz",
     "sharktech", "zenlayer", "cogent", "leaseweb", "hostinger", "kamatera", "upcloud",
     "constant company", "velia.net", "melbicom", "latitude.sh", "equinix",
+    "cloudflare", "packethub", "cdn77", "serverius", "frantech", "buyvm", "gcore",
+    "racknerd", "hostwinds", "bandwagon", "it7", "hetzner", "scaleway", "vultr",
+    "ionos", "choopa", "colocrossing", "quadranet", "multacom", "hosthatch",
 )
+
+
+_RESIDENTIAL_ISP_KEYWORDS: tuple[str, ...] = (
+    "comcast", "xfinity", "at&t", "charter", "spectrum", "verizon", "cox communications",
+    "frontier", "centurylink", "lumen", "optimum", "altice", "mediacom", "windstream",
+    "deutsche telekom", "vodafone", "british telecommunications", "bt ", "virgin media",
+    "sky uk", "orange", "free sas", "sfr", "bouygues", "telefonica", "movistar",
+    "kpn", "ziggo", "swisscom", "telia", "ntt", "softbank", "kddi", "docomo",
+    "korea telecom", "sk broadband", "lg uplus", "singtel", "starhub", "m1 limited",
+    "chunghwa", "hinet", "rogers", "bell canada", "telus", "shaw", "telstra", "optus",
+    "china telecom", "china unicom", "china mobile", "chinanet", "pccw", "hkbn",
+)
+
+_MOBILE_CARRIER_KEYWORDS: tuple[str, ...] = (
+    "t-mobile", "verizon wireless", "at&t mobility", "sprint", "docomo",
+    "vodafone mobile", "ee limited", "three uk", "o2 uk", "china mobile",
+    "cellular", "wireless", "mobile broadband",
+)
+
+IP_TYPE_LABELS: dict[str, str] = {
+    "mobile": "移动蜂窝 / 4G·5G",
+    "residential": "原生家宽 / 住宅",
+    "residential_isp": "本土宽带 / ISP",
+    "datacenter": "机房 / 云服务器",
+    "unknown": "待识别网络类型",
+}
+
+_INTEL_CACHE_LOCK = Lock()
+_INTEL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def classify_ip_org(org: str | None) -> tuple[str, str]:
     """Classify ASN / ISP organization string into `(ip_type, ip_type_label)`."""
     clean = (org or "").strip()
     if not clean:
-        return ("unknown", "待识别网络类型")
+        return ("unknown", IP_TYPE_LABELS["unknown"])
     low = clean.lower()
     if any(kw in low for kw in _DATACENTER_KEYWORDS):
-        return ("datacenter", "云服务器 / 机房 IP")
-    return ("residential_isp", "本土宽带 / ISP")
+        return ("datacenter", IP_TYPE_LABELS["datacenter"])
+    if any(kw in low for kw in _MOBILE_CARRIER_KEYWORDS):
+        return ("mobile", IP_TYPE_LABELS["mobile"])
+    if any(kw in low for kw in _RESIDENTIAL_ISP_KEYWORDS):
+        return ("residential", IP_TYPE_LABELS["residential"])
+    return ("residential_isp", IP_TYPE_LABELS["residential_isp"])
+
+
+def _lookup_ip_intel(exit_ip: str) -> dict[str, Any]:
+    """Best-effort fast ASN + hosting/proxy/mobile intelligence lookup for an exit IP."""
+    if not exit_ip or os.environ.get("PYTEST_CURRENT_TEST"):
+        return {}
+    now = time.monotonic()
+    with _INTEL_CACHE_LOCK:
+        cached = _INTEL_CACHE.get(exit_ip)
+        if cached and (now - cached[0]) < 1800.0:
+            return dict(cached[1])
+    try:
+        url = f"http://ip-api.com/json/{quote(exit_ip)}?fields=status,isp,org,as,mobile,proxy,hosting"
+        with httpx.Client(timeout=2.4, trust_env=False) as client:
+            resp = client.get(url, headers={"Accept": "application/json", "User-Agent": "curl/8.7.1"})
+            if resp.status_code != 200:
+                return {}
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("status") != "success":
+                return {}
+            intel = {
+                "isp_org": _str_field(data.get("isp")) or _str_field(data.get("org")) or _str_field(data.get("as")),
+                "is_hosting": bool(data.get("hosting")),
+                "is_proxy": bool(data.get("proxy")),
+                "is_mobile": bool(data.get("mobile")),
+            }
+            with _INTEL_CACHE_LOCK:
+                if len(_INTEL_CACHE) > 256:
+                    _INTEL_CACHE.clear()
+                _INTEL_CACHE[exit_ip] = (now, intel)
+            return dict(intel)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def evaluate_ip_purity(
+    org: str | None,
+    *,
+    is_hosting: bool | None = None,
+    is_proxy: bool | None = None,
+    is_mobile: bool | None = None,
+    latency_ms: int | None = None,
+) -> dict[str, Any]:
+    """Compute IP category (`residential`/`residential_isp`/`mobile`/`datacenter`), 0-100 purity score, and human-vs-bot usage label."""
+    ip_type, _ = classify_ip_org(org)
+    if is_hosting is True:
+        ip_type = "datacenter"
+    elif is_mobile is True and ip_type != "datacenter":
+        ip_type = "mobile"
+
+    if ip_type == "mobile":
+        score = 94
+    elif ip_type == "residential":
+        score = 92
+    elif ip_type == "residential_isp":
+        score = 84
+    elif ip_type == "datacenter":
+        score = 34
+    else:
+        score = 62
+
+    if is_proxy is True:
+        score -= 18 if ip_type != "datacenter" else 12
+    if latency_ms is not None and int(latency_ms) > 3000:
+        score -= 4
+
+    score = max(5, min(99, int(score)))
+    if score >= 80:
+        usage_label = "真人使用为主"
+    elif score >= 55:
+        usage_label = "真人与代理混用"
+    else:
+        usage_label = "机器 / 爬虫高频段"
+
+    return {
+        "ip_type": ip_type,
+        "ip_type_label": IP_TYPE_LABELS.get(ip_type, IP_TYPE_LABELS["unknown"]),
+        "purity_score": score,
+        "usage_label": usage_label,
+        "is_hosting": bool(is_hosting) if is_hosting is not None else (ip_type == "datacenter"),
+        "is_proxy": bool(is_proxy) if is_proxy is not None else False,
+        "is_mobile": bool(is_mobile) if is_mobile is not None else (ip_type == "mobile"),
+    }
 
 
 def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
@@ -192,6 +312,9 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
             "timezone": timezone,
             "coords": coords,
             "isp_org": isp_org,
+            "is_hosting": payload.get("hosting") if isinstance(payload.get("hosting"), bool) else None,
+            "is_proxy": payload.get("proxy") if isinstance(payload.get("proxy"), bool) else None,
+            "is_mobile": payload.get("mobile") if isinstance(payload.get("mobile"), bool) else None,
         }
     exit_ip = str(ip_address(text.splitlines()[0].strip()))
     return {"exit_ip": exit_ip, "country": None, "region": None, "city": None, "timezone": None, "coords": None, "isp_org": None}
@@ -232,7 +355,27 @@ def _enrich_with_local_geo(parsed: dict[str, Any], latency_ms: int) -> dict[str,
     latitude = coords[0] if coords is not None else None
     longitude = coords[1] if coords is not None else None
     isp_org = parsed.get("isp_org")
-    ip_type, ip_type_label = classify_ip_org(isp_org)
+    is_hosting = parsed.get("is_hosting")
+    is_proxy = parsed.get("is_proxy")
+    is_mobile = parsed.get("is_mobile")
+    if is_hosting is None or not isp_org:
+        intel = _lookup_ip_intel(exit_ip)
+        if intel:
+            isp_org = isp_org or intel.get("isp_org")
+            if is_hosting is None:
+                is_hosting = intel.get("is_hosting")
+            if is_proxy is None:
+                is_proxy = intel.get("is_proxy")
+            if is_mobile is None:
+                is_mobile = intel.get("is_mobile")
+
+    purity = evaluate_ip_purity(
+        isp_org,
+        is_hosting=is_hosting,
+        is_proxy=is_proxy,
+        is_mobile=is_mobile,
+        latency_ms=latency_ms,
+    )
 
     return {
         "status": "slow" if latency_ms > 3000 else "ok",
@@ -246,8 +389,13 @@ def _enrich_with_local_geo(parsed: dict[str, Any], latency_ms: int) -> dict[str,
         "longitude": longitude,
         "latency_ms": latency_ms,
         "isp_org": isp_org,
-        "ip_type": ip_type,
-        "ip_type_label": ip_type_label,
+        "ip_type": purity["ip_type"],
+        "ip_type_label": purity["ip_type_label"],
+        "purity_score": purity["purity_score"],
+        "usage_label": purity["usage_label"],
+        "is_hosting": purity["is_hosting"],
+        "is_proxy": purity["is_proxy"],
+        "is_mobile": purity["is_mobile"],
         "error": None,
     }
 
@@ -394,7 +542,7 @@ def check_and_save(proxy: dict[str, Any], *, channel: str | None = None) -> dict
     with db.session() as conn:
         conn.execute(
             "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
-            "latency_ms=?, last_checked_at=?, updated_at=? WHERE id=?",
+            "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, last_checked_at=?, updated_at=? WHERE id=?",
             (
                 result["status"],
                 result["exit_ip"],
@@ -403,6 +551,10 @@ def check_and_save(proxy: dict[str, Any], *, channel: str | None = None) -> dict
                 result["latitude"],
                 result["longitude"],
                 result["latency_ms"],
+                result.get("isp_org"),
+                result.get("ip_type"),
+                result.get("purity_score"),
+                result.get("usage_label"),
                 db.now(),
                 db.now(),
                 proxy["id"],

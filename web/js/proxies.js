@@ -159,6 +159,50 @@ $("groupRows")?.addEventListener("click", async (e) => {
 });
 
 /* ---------------- 代理 ---------------- */
+function renderIpPurityBadgeHtml(p, { compact = false } = {}) {
+  const score = p?.purity_score;
+  const ipType = p?.ip_type || "";
+  if (score == null && !ipType) {
+    return compact ? "" : `<span class="dim" style="font-size:11.5px">点击检测评估</span>`;
+  }
+  const shortTypeLabel = ipType === "datacenter" ? "机房 IP"
+    : ipType === "residential" ? "原生家宽"
+    : ipType === "mobile" ? "移动蜂窝"
+    : ipType === "residential_isp" ? "本土宽带"
+    : (p.ip_type_label || "待识别");
+  const typeLabel = p.ip_type_label || shortTypeLabel;
+  const typeCls = ipType === "datacenter" ? "is-dc" : (ipType === "residential" || ipType === "mobile" || ipType === "residential_isp" ? "is-res" : "is-unk");
+  const numScore = Number(score);
+  const scoreCls = Number.isFinite(numScore)
+    ? (numScore >= 80 ? "is-good" : (numScore >= 55 ? "is-warn" : "is-bad"))
+    : "";
+  const usageLabel = p.usage_label || (
+    Number.isFinite(numScore)
+      ? (numScore >= 80 ? "真人使用为主" : (numScore >= 55 ? "真人与代理混用" : "机器 / 爬虫高频段"))
+      : ""
+  );
+  const orgTip = p.isp_org ? `运营商：${p.isp_org}` : "";
+  const tip = [typeLabel, Number.isFinite(numScore) ? `纯净度 ${numScore}/100` : "", usageLabel, orgTip, p.exit_ip ? "点击前往 Ping0 核验" : ""].filter(Boolean).join(" · ");
+  const verifyHref = p.exit_ip ? `https://ping0.cc/ip/${encodeURIComponent(p.exit_ip)}` : "";
+
+  if (compact) {
+    const scorePart = Number.isFinite(numScore) ? `<span class="px-score-pill ${scoreCls}">${numScore}分</span>` : "";
+    const usagePart = usageLabel ? `<span class="px-usage-tag ${scoreCls}">${esc(usageLabel)}</span>` : "";
+    return verifyHref
+      ? `<a class="px-purity-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}"><span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>${scorePart}${usagePart}</a>`
+      : `<span class="px-purity-link" title="${esc(tip)}"><span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>${scorePart}${usagePart}</span>`;
+  }
+
+  const topHtml = `<div class="px-purity-top">
+    <span class="px-type-tag ${typeCls}">${esc(shortTypeLabel)}</span>
+    ${Number.isFinite(numScore) ? `<span class="px-score-pill ${scoreCls}">${numScore}分</span>` : ""}
+  </div>`;
+  const subHtml = usageLabel ? `<span class="px-usage-line ${scoreCls}" title="${esc(tip)}">${esc(usageLabel)}</span>` : "";
+  return verifyHref
+    ? `<a class="px-purity-cell-link" href="${verifyHref}" target="_blank" rel="noopener" title="${esc(tip)}">${topHtml}${subHtml}</a>`
+    : `<div class="px-purity-cell-link" title="${esc(tip)}">${topHtml}${subHtml}</div>`;
+}
+
 function renderProxies() {
   const list = state.proxies || [];
   const query = $("proxySearch").value.trim().toLowerCase();
@@ -218,6 +262,7 @@ function renderProxies() {
       <span class="mono proxy-detail" title="${esc(endpoint)}">${esc(endpoint)}</span></div></div></td>
     <td class="proxy-exit-cell" data-label="出口 IP / 地区"><div class="proxy-lines"><span class="mono">${esc(p.exit_ip || "—")}</span>
       ${countryTxt ? `<span class="proxy-detail">${countryTxt}</span>` : ""}</div></td>
+    <td class="proxy-purity-cell" data-label="IP 类型 / 纯净度">${renderIpPurityBadgeHtml(p)}</td>
     <td class="proxy-state-cell"><div class="proxy-lines"><div class="proxy-state-inline"><span class="proxy-status ${esc(p.status)}">${esc(PROXY_STATUS[p.status] || p.status)}</span></div>
       ${p.latency_ms != null ? `<span class="mono proxy-detail">${esc(p.latency_ms)} ms</span>` : ""}</div></td>
     <td class="proxy-use-cell" data-label="绑定环境"><span class="proxy-use-pill ${usedCnt ? "" : "zero"}">${usedCnt ? `${usedCnt} 窗口` : "0"}</span>${riskBadge}</td>
@@ -341,7 +386,10 @@ function formatProbeSummary(res, isDirect = false) {
   const loc = [countryNameZh(res.country), res.region, res.city].filter(Boolean).join(" · ");
   const tz = res.timezone ? ` · ${res.timezone}` : "";
   const ms = res.latency_ms != null ? ` · ${res.latency_ms}ms` : "";
-  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}`;
+  const pur = res.ip_type_label && res.purity_score != null
+    ? ` · ${res.ip_type_label} (${res.purity_score}分 · ${res.usage_label || ""})`
+    : "";
+  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}`;
 }
 
 function renderDirectIpHints() {
@@ -362,6 +410,11 @@ function renderDirectIpHints() {
     $("proxyPageDirectIp").textContent = d?.exit_ip
       ? `${d.exit_ip}${d.country ? " · " + countryNameZh(d.country) : ""}${d.timezone ? " · " + d.timezone : ""}`
       : "尚未检测出口 IP";
+  }
+  if ($("proxyPageDirectPurity")) {
+    const html = d?.exit_ip ? renderIpPurityBadgeHtml(d, { compact: true }) : "";
+    $("proxyPageDirectPurity").hidden = !html;
+    $("proxyPageDirectPurity").innerHTML = html;
   }
   if ($("fDirectIpCard")) {
     $("fDirectIpCard").hidden = Boolean($("fProxy")?.value) || Boolean($("fCustomHost")?.value.trim());

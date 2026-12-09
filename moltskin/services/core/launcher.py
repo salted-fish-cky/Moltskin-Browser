@@ -317,42 +317,150 @@ def _resolve_profile_credentials(profile_id: str) -> tuple[str, str, str]:
 
 
 def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.Popen) -> None:
-    """Automatically fill login/password/2FA inputs whenever a login form appears in the window."""
-    from . import vault as secret_vault
+    """Automatically fill login/password/2FA inputs (and bound Email / SMS OTP codes) whenever a login form appears."""
+    from . import email_otp, sms_otp, vault as secret_vault
 
     seen_keys: set[str] = set()
+    email_attempts: dict[str, int] = {}
+    sms_attempts: dict[str, int] = {}
+    filled_email_codes: set[str] = set()
+    filled_sms_codes: set[str] = set()
     delays = [1.8, 2.2, 3.0, 4.0]
     step = 0
     while proc.poll() is None:
         wait_s = delays[step] if step < len(delays) else 4.5
         step += 1
         time.sleep(wait_s)
+        bound_email_pid = ""
+        bound_sms_phone = ""
         if proc.poll() is None:
             try:
                 (u, p, t), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
                 custom_plats = secret_vault.resolve_profile_custom_platforms(profile_id)
             except Exception:  # noqa: BLE001
                 u, p, t, plat_map, custom_plats = "", "", "", {}, []
+            try:
+                with db.session() as conn:
+                    erow = conn.execute(
+                        "SELECT email_profile_id, sms_phone FROM profiles WHERE id=?", (profile_id,)
+                    ).fetchone()
+                bound_email_pid = str((erow["email_profile_id"] if erow else "") or "").strip()
+                bound_sms_phone = str((erow["sms_phone"] if erow else "") or "").strip()
+            except Exception:  # noqa: BLE001
+                bound_email_pid = ""
+                bound_sms_phone = ""
         else:
             break
-        if not (u or p or t or plat_map):
+        if not (u or p or t or plat_map or bound_email_pid or bound_sms_phone):
             if step >= len(delays):
                 time.sleep(5.5)
             continue
-        try:
-            filled = social_accounts.auto_autofill_open_tabs(
-                str(profile_dir),
-                username=u,
-                password=p,
-                totp_secret=t,
-                platform_credentials=plat_map,
-                custom_platforms=custom_plats,
-                seen_keys=seen_keys,
-            )
-            if filled:
-                db.log("profile.autofill", profile_id, {"filled": filled, "auto": True})
-        except Exception:  # noqa: BLE001
-            pass
+        filled: list[str] = []
+        if u or p or t or plat_map:
+            try:
+                filled = social_accounts.auto_autofill_open_tabs(
+                    str(profile_dir),
+                    username=u,
+                    password=p,
+                    totp_secret=t,
+                    platform_credentials=plat_map,
+                    custom_platforms=custom_plats,
+                    seen_keys=seen_keys,
+                )
+                if filled:
+                    db.log("profile.autofill", profile_id, {"filled": filled, "auto": True})
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Automatic Email / SMS OTP extraction & fill when an empty OTP box is waiting and totp wasn't just filled
+        if (bound_email_pid or bound_sms_phone) and "totp" not in filled and proc.poll() is None:
+            try:
+                det = email_otp.detect_target_otp_field(profile_dir)
+                if det.get("found") and det.get("is_empty") and not det.get("user_typing"):
+                    cur_url = str(det.get("url") or "")
+                    matched_plat = social_accounts.match_platform_for_url(cur_url, custom_plats)
+                    has_local_totp = bool(
+                        (matched_plat and matched_plat in plat_map and plat_map[matched_plat][2])
+                        or (not plat_map and t)
+                    )
+                    att_key = f"{det.get('target_id')}:{cur_url.split('?')[0][:140]}"
+                    otp_filled_now = False
+
+                    # 1. If page explicitly hints SMS (or no email window is bound), try SMS OTP first
+                    if bound_sms_phone and (det.get("sms_hint") or (not has_local_totp and not bound_email_pid)):
+                        s_tries = sms_attempts.get(att_key, 0)
+                        if s_tries < 4:
+                            sms_attempts[att_key] = s_tries + 1
+                            try:
+                                s_res = sms_otp.autofill_sms_otp_for_profile(
+                                    profile_id,
+                                    target_id=str(det.get("target_id") or ""),
+                                    timeout_sec=3.0,
+                                    fill_if_possible=False,
+                                )
+                                sc_key = f"{att_key}:{s_res['code']}"
+                                if s_res.get("code") and sc_key not in filled_sms_codes:
+                                    if email_otp.fill_otp_into_target(profile_dir, det, s_res["code"], submit=False):
+                                        filled_sms_codes.add(sc_key)
+                                        otp_filled_now = True
+                                        db.log(
+                                            "profile.sms_otp_autofill",
+                                            profile_id,
+                                            {"sms_phone": bound_sms_phone, "auto": True},
+                                        )
+                            except Exception:  # noqa: BLE001
+                                pass
+
+                    # 2. Try Bound Email window OTP
+                    if not otp_filled_now and bound_email_pid and (not has_local_totp or det.get("email_hint")):
+                        tries = email_attempts.get(att_key, 0)
+                        if tries < 3:
+                            email_attempts[att_key] = tries + 1
+                            try:
+                                res = email_otp.autofill_email_otp_for_profile(
+                                    profile_id,
+                                    target_id=str(det.get("target_id") or ""),
+                                    timeout_sec=5.0,
+                                    fill_if_possible=False,
+                                )
+                                code_key = f"{att_key}:{res['code']}"
+                                if res.get("code") and code_key not in filled_email_codes:
+                                    if email_otp.fill_otp_into_target(profile_dir, det, res["code"], submit=False):
+                                        filled_email_codes.add(code_key)
+                                        otp_filled_now = True
+                                        db.log(
+                                            "profile.email_otp_autofill",
+                                            profile_id,
+                                            {"email_profile_id": bound_email_pid, "auto": True},
+                                        )
+                            except Exception:  # noqa: BLE001
+                                pass
+
+                    # 3. Fallback: if both Email and SMS are bound and Email didn't find a code yet, also check SMS
+                    if not otp_filled_now and bound_sms_phone and not det.get("email_hint") and not has_local_totp:
+                        s_tries = sms_attempts.get(att_key, 0)
+                        if s_tries < 4:
+                            sms_attempts[att_key] = s_tries + 1
+                            try:
+                                s_res = sms_otp.autofill_sms_otp_for_profile(
+                                    profile_id,
+                                    target_id=str(det.get("target_id") or ""),
+                                    timeout_sec=2.0,
+                                    fill_if_possible=False,
+                                )
+                                sc_key = f"{att_key}:{s_res['code']}"
+                                if s_res.get("code") and sc_key not in filled_sms_codes:
+                                    if email_otp.fill_otp_into_target(profile_dir, det, s_res["code"], submit=False):
+                                        filled_sms_codes.add(sc_key)
+                                        db.log(
+                                            "profile.sms_otp_autofill",
+                                            profile_id,
+                                            {"sms_phone": bound_sms_phone, "auto": True},
+                                        )
+                            except Exception:  # noqa: BLE001
+                                pass
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def launch(profile_id: str, actor: str = "local", *, background: bool = False) -> dict:

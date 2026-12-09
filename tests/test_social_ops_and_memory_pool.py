@@ -351,7 +351,7 @@ def test_media_vault_batch_calendar_and_mcp_tools(api, tmp_path, monkeypatch):
     monkeypatch.setattr(cdp, "fill", lambda *a, **kw: {"typed": 10})
 
     ran = api.post(f"/api/v1/social-ops/calendar/{created_tasks[0]['id']}/run", json={}).json()["data"]
-    assert "挂入 1 个本地素材" in ran["summary"]
+    assert "上传 1 个素材" in ran["summary"]
     assert len(uploaded_calls) == 1
     assert uploaded_calls[0][0].endswith("codex_hook_01.mp4")
 
@@ -474,10 +474,15 @@ def test_ai_stable_window_generator_audit_harden_and_ip_drift_guard(api, monkeyp
     assert rep_ok["can_open"] is True
     assert rep_ok["exit_ip"] == "154.12.34.56"
     assert len(rep_ok["checks"]) == 5
+    assert rep_ok["ip_score"] >= 90
+    assert rep_ok["fp_score"] >= 90
+    assert rep_ok["total_score"] >= 90
+    assert len(rep_ok["external_verify_links"]) == 4
 
     rep_legacy = api.post(f"/api/v1/ai-web/{legacy['id']}/check").json()["data"]
     assert rep_legacy["verdict"] == "warn"
     assert rep_legacy["has_proxy"] is False
+    assert rep_legacy["ip_score"] < rep_ok["ip_score"]
 
     batch_rep = api.post("/api/v1/ai-web/check-all", json={"platform": "all"}).json()["data"]
     assert batch_rep["checked_count"] == 2
@@ -488,6 +493,136 @@ def test_ai_stable_window_generator_audit_harden_and_ip_drift_guard(api, monkeyp
     rm = api.delete(f"/api/v1/ai-web/{pid}")
     assert rm.status_code == 200
     assert api.get(f"/api/v1/profiles/{pid}").status_code == 200
+
+
+def test_ai_web_cross_machine_export_and_import_preserves_fingerprint_proxy_and_cookies(api):
+    from moltskin.services.core import db
+    from moltskin.services.core.secret_store import decrypt
+
+    px = api.post(
+        "/api/v1/proxies",
+        json={
+            "name": "SG Static ISP",
+            "protocol": "http",
+            "host": "isp.decodo.example",
+            "port": 10001,
+            "username": "sg_user",
+            "password": "sg_secret_password_99",
+        },
+    ).json()["data"]
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE proxies SET exit_ip='144.225.200.9', country='SG', timezone='Asia/Singapore', status='ok' WHERE id=?",
+            (px["id"],),
+        )
+
+    created = api.post(
+        "/api/v1/ai-web",
+        json={
+            "platform": "gemini",
+            "name": "Gemini · 新加坡主力窗",
+            "fp_mode": "pure_native",
+            "proxy_id": px["id"],
+            "ip_lock": True,
+        },
+    ).json()["data"]
+    src_pid = created["profile_id"]
+    src_prof = api.get(f"/api/v1/profiles/{src_pid}").json()["data"]
+
+    # Seed login session cookies on Machine A
+    ck_put = api.put(
+        f"/api/v1/profiles/{src_pid}/cookies",
+        json={
+            "mode": "replace",
+            "cookies": [
+                {
+                    "name": "__Secure-1PSID",
+                    "value": "gemini_live_session_tok_123",
+                    "domain": ".google.com",
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": True,
+                    "expires": 1999999999,
+                }
+            ],
+        },
+    )
+    assert ck_put.status_code == 200
+
+    # Export portable cross-machine AI bundle
+    bundle = api.post(
+        "/api/v1/ai-web/export",
+        json={"profile_ids": [src_pid], "include_proxy_secret": True, "include_cookies": True},
+    ).json()["data"]
+    assert bundle["kind"] == "moltskin_ai_env_bundle"
+    assert bundle["count"] == 1
+    assert bundle["environments"][0]["proxy"]["password"] == "sg_secret_password_99"
+    assert len(bundle["environments"][0]["cookies"]) == 1
+
+    # Simulate clean Machine B: delete both the profile and the proxy completely
+    assert api.delete(f"/api/v1/profiles/{src_pid}?delete_data=true").status_code == 200
+    assert api.delete(f"/api/v1/proxies/{px['id']}").status_code == 200
+
+    # Import onto Machine B
+    imp = api.post("/api/v1/ai-web/import", json={"bundle": bundle})
+    assert imp.status_code == 200
+    imp_data = imp.json()["data"]
+    assert imp_data["created"] == 1
+    assert imp_data["cookies_restored"] == 1
+    dst_pid = imp_data["items"][0]["profile_id"]
+
+    # Verify 1:1 fingerprint, AI guard IP lock, proxy password, and session cookies on Machine B
+    dst_prof = api.get(f"/api/v1/profiles/{dst_pid}").json()["data"]
+    for field in (
+        "chromium_platform",
+        "chromium_user_agent",
+        "chromium_webgl",
+        "chromium_screen",
+        "browser_window_size",
+        "browser_language",
+        "browser_timezone",
+        "webrtc_policy",
+        "chromium_canvas_noise",
+        "chromium_audio_noise",
+    ):
+        assert dst_prof[field] == src_prof[field]
+    assert dst_prof["modules"] == ["ai_web"]
+
+    dash = api.get("/api/v1/ai-web?platform=gemini").json()["data"]
+    w = next(x for x in dash["windows"] if x["profile_id"] == dst_pid)
+    assert w["ip_lock"] is True
+    assert w["locked_exit_ip"] == "144.225.200.9"
+    assert w["proxy_exit_ip"] == "144.225.200.9"
+    assert w["stability_grade"] == "hardened"
+
+    with db.session() as conn:
+        restored_px = conn.execute("SELECT password FROM proxies WHERE id=?", (w["proxy_id"],)).fetchone()
+        assert decrypt(restored_px["password"]) == "sg_secret_password_99"
+
+    restored_cks = api.get(f"/api/v1/profiles/{dst_pid}/cookies").json()["data"]["cookies"]
+    assert any(c["name"] == "__Secure-1PSID" and c["value"] == "gemini_live_session_tok_123" for c in restored_cks)
+
+    # Now mutate dst_pid's fingerprint to simulate a different pre-existing starter fingerprint on Machine C,
+    # then re-import the bundle with default `overwrite_existing=True`: imported fingerprint MUST take precedence!
+    api.patch(
+        f"/api/v1/profiles/{dst_pid}",
+        json={
+            "chromium_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) OldStarter/1.0",
+            "browser_language": "fr-FR",
+            "browser_timezone": "Europe/Paris",
+            "proxy_id": None,
+        },
+    )
+    overwrite_res = api.post("/api/v1/ai-web/import", json={"bundle": bundle}).json()["data"]
+    assert overwrite_res["updated"] == 1
+    assert overwrite_res["created"] == 0
+    assert overwrite_res["items"][0]["profile_id"] == dst_pid
+
+    overwritten = api.get(f"/api/v1/profiles/{dst_pid}").json()["data"]
+    assert overwritten["chromium_user_agent"] == src_prof["chromium_user_agent"]
+    assert overwritten["browser_language"] == src_prof["browser_language"]
+    assert overwritten["browser_timezone"] == src_prof["browser_timezone"]
+    assert overwritten["proxy"]["exit_ip"] == "144.225.200.9"
 
 
 def test_custom_warmup_templates_crud_and_execution(api, monkeypatch):
@@ -659,3 +794,169 @@ def test_customizable_schedules_permissions_and_actions(api, monkeypatch):
     # `once` schedule auto-disables after firing once
     refreshed = next(s for s in api.get("/api/v1/schedules").json()["data"] if s["id"] == once_sch["id"])
     assert refreshed["enabled"] is False
+
+
+def test_calendar_circuit_breaker_emergency_pause_evidence_and_notifications(api, monkeypatch):
+    import base64 as _b64
+    from moltskin.services.core import cdp, launcher, security, social_ops, social_publishers
+
+    # 1. Verify multi-platform Webhook payload formatting (Feishu, DingTalk, WeCom, Slack, Discord, Generic)
+    assert social_ops.format_webhook_payload("https://open.feishu.cn/open-apis/bot/v2/hook/abc", "T", "M")["msg_type"] == "text"
+    assert social_ops.format_webhook_payload("https://oapi.dingtalk.com/robot/send?access_token=1", "T", "M")["msgtype"] == "text"
+    assert social_ops.format_webhook_payload("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=1", "T", "M")["msgtype"] == "text"
+    assert "text" in social_ops.format_webhook_payload("https://hooks.slack.com/services/T/B/X", "T", "M")
+    assert "content" in social_ops.format_webhook_payload("https://discord.com/api/webhooks/1/2", "T", "M")
+    assert social_ops.format_webhook_payload("https://sctapi.ftqq.com/SCT123.send", "T", "M")["desp"] == "M"
+    assert social_ops.format_webhook_payload("https://www.pushplus.plus/send?token=pp_tok", "T", "M")["token"] == "pp_tok"
+    assert social_ops.format_webhook_payload("https://example.com/hook", "T", "M")["event"] == "moltskin.social_calendar"
+
+    from moltskin.services.core import webhooks
+    dt_url, dt_body = webhooks.build_webhook_request("https://oapi.dingtalk.com/robot/send?access_token=1#secret=SECdemo", "T", "M")
+    assert "timestamp=" in dt_url and "sign=" in dt_url and "#secret" not in dt_url and dt_body["msgtype"] == "text"
+    fs_url, fs_body = webhooks.build_webhook_request("https://open.feishu.cn/open-apis/bot/v2/hook/abc#secret=FSsec", "T", "M")
+    assert "#secret" not in fs_url and "sign" in fs_body and "timestamp" in fs_body
+
+    # Configure webhook notification setting via PUT /api/v1/settings
+    webhook_sent_payloads: list[dict] = []
+    monkeypatch.setattr(
+        social_ops,
+        "_post_webhook_notification",
+        lambda url, payload: (webhook_sent_payloads.append({"url": url, "payload": payload}) or (True, "HTTP 200")),
+    )
+    api.put(
+        "/api/v1/settings",
+        json={
+            "social_notify_desktop": True,
+            "social_notify_on_success": False,
+            "social_notify_webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/demo",
+        },
+    )
+    test_notif = api.post("/api/v1/social-ops/notifications/test", json={}).json()["data"]
+    assert test_notif["webhook_sent"] is True
+    assert len(webhook_sent_payloads) == 1
+
+    # 2. Schedule 3 posts on the same account; when post #1 hits login_required/CAPTCHA, posts #2 & #3 auto-pause!
+    win = api.post(
+        "/api/v1/profiles",
+        json={"name": "XHS Brand Matrix", "social_platform": "xiaohongshu", "account_username": "@xhs_brand"},
+    ).json()["data"]
+    tasks = api.post(
+        "/api/v1/social-ops/calendar/batch",
+        json={
+            "profile_id": win["id"],
+            "platform": "Xiaohongshu",
+            "start_at": "2026-12-18T10:00",
+            "interval_minutes": 180,
+            "items": [
+                {"title": "Note 1", "content_body": "Body 1"},
+                {"title": "Note 2", "content_body": "Body 2"},
+                {"title": "Note 3", "content_body": "Body 3"},
+            ],
+        },
+    ).json()["data"]["tasks"]
+    assert len(tasks) == 3
+
+    png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    monkeypatch.setattr(launcher, "launch", lambda *a, **kw: {"session_id": "s_cb"})
+    monkeypatch.setattr(cdp, "screenshot", lambda *a, **kw: {"data_base64": png_b64, "format": "png"})
+    monkeypatch.setattr(
+        social_publishers,
+        "publish_to_platform",
+        lambda *a, **kw: social_publishers.PublishResult(
+            platform="Xiaohongshu",
+            studio_url="https://creator.xiaohongshu.com/publish/publish",
+            captcha_blocked=True,
+            warning="检测到滑块验证码",
+        ),
+    )
+
+    run_res = api.post(f"/api/v1/social-ops/calendar/{tasks[0]['id']}/run", json={}).json()["data"]
+    assert run_res["status"] == "failed"
+    assert "自动熔断同账号 2 条待发排期" in run_res["summary"]
+    assert run_res["evidence_screenshot"].startswith("ev_")
+    assert len(webhook_sent_payloads) == 2  # failure webhook fired automatically
+
+    # Evidence screenshot serves with ?token= query auth and rejects unauthenticated requests
+    raw_client = TestClient(main.app)
+    assert raw_client.get(run_res["evidence_url"]).status_code == 401
+    ev_resp = raw_client.get(f"{run_res['evidence_url']}?token={security.get_token()}")
+    assert ev_resp.status_code == 200
+    assert ev_resp.content == _b64.b64decode(png_b64)
+
+    # Verify remaining 2 tasks were paused by circuit breaker, then resume them via API
+    cal_after = api.get("/api/v1/social-ops/calendar?domain=social&month=2026-12").json()["data"]
+    by_id = {t["id"]: t for t in cal_after}
+    assert by_id[tasks[1]["id"]]["status"] == "cancelled"
+    assert "[自动熔断]" in by_id[tasks[1]["id"]]["result_summary"]
+    assert by_id[tasks[2]["id"]]["status"] == "cancelled"
+
+    resumed = api.post("/api/v1/social-ops/calendar/resume-paused", json={}).json()["data"]
+    assert resumed["resumed_count"] == 2
+
+    # 3. Verify manual Emergency Pause ("发错了，一键叫停待发") and Post Recall Manager ("去删帖/管理")
+    paused = api.post("/api/v1/social-ops/calendar/emergency-pause", json={}).json()["data"]
+    assert paused["paused_count"] == 2
+
+    navigated_urls: list[str] = []
+    monkeypatch.setattr(cdp, "navigate", lambda _d, u, **kw: (navigated_urls.append(u) or {"ok": True}))
+    mgr = api.post(f"/api/v1/social-ops/calendar/{tasks[0]['id']}/open-manage", json={}).json()["data"]
+    assert mgr["opened"] is True
+    assert mgr["manage_url"] == "https://creator.xiaohongshu.com/new/note-manager"
+    assert navigated_urls[-1] == "https://creator.xiaohongshu.com/new/note-manager"
+
+
+def test_calendar_multi_window_fanout_and_overdue_guard(api, monkeypatch):
+    from datetime import datetime, timedelta
+    from moltskin.services.core import db, social_ops
+
+    w1 = api.post("/api/v1/profiles", json={"name": "Matrix TikTok 1", "social_platform": "tiktok"}).json()["data"]
+    w2 = api.post("/api/v1/profiles", json={"name": "Matrix X 2", "social_platform": "x"}).json()["data"]
+    w3 = api.post("/api/v1/profiles", json={"name": "Matrix XHS 3", "social_platform": "xiaohongshu"}).json()["data"]
+
+    fan = api.post(
+        "/api/v1/social-ops/calendar/fanout",
+        json={
+            "profile_ids": [w1["id"], w2["id"], w3["id"]],
+            "title": "新品实测一稿多发",
+            "content_body": "Full launch notes #launch",
+            "scheduled_at": "2026-12-20T20:00",
+            "stagger_minutes": 20,
+            "auto_match_platform": True,
+            "jitter_minutes": 0,
+        },
+    )
+    assert fan.status_code == 201
+    data = fan.json()["data"]
+    assert data["created_count"] == 3
+    tasks = data["tasks"]
+    assert [t["platform"] for t in tasks] == ["TikTok", "X", "Xiaohongshu"]
+    assert [t["scheduled_at"] for t in tasks] == [
+        "2026-12-20T20:00",
+        "2026-12-20T20:20",
+        "2026-12-20T20:40",
+    ]
+
+    # Overdue anti-burst guard: a task > 60 min past due is marked failed instead of firing
+    db.set_setting("social_missed_grace_minutes", 60)
+    stale_dt = (datetime.now().astimezone() - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")
+    stale = api.post(
+        "/api/v1/social-ops/calendar",
+        json={
+            "profile_id": w1["id"],
+            "platform": "TikTok",
+            "title": "休眠错过的旧排期",
+            "scheduled_at": stale_dt,
+            "jitter_minutes": 0,
+        },
+    ).json()["data"]
+
+    submitted: list[str] = []
+    monkeypatch.setattr(social_ops._slice_executor, "submit", lambda fn, tid: submitted.append(tid))
+    dispatched = social_ops.tick_due_timeslice_tasks()
+    assert dispatched == 0
+    assert stale["id"] not in submitted
+
+    with db.session() as conn:
+        row = conn.execute("SELECT status, result_summary FROM ops_calendar_tasks WHERE id=?", (stale["id"],)).fetchone()
+    assert row["status"] == "failed"
+    assert "错过预定发布时间" in row["result_summary"]

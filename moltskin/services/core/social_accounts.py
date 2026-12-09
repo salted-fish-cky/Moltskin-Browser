@@ -95,6 +95,38 @@ SOCIAL_PLATFORMS: dict[str, dict[str, str]] = {
         "url": "https://www.pinterest.com/login/",
         "home_url": "https://www.pinterest.com/",
     },
+    "xiaohongshu": {
+        "id": "xiaohongshu",
+        "label": "小红书",
+        "short": "XHS",
+        "color": "#ff2442",
+        "url": "https://creator.xiaohongshu.com/login",
+        "home_url": "https://www.xiaohongshu.com/explore",
+    },
+    "douyin": {
+        "id": "douyin",
+        "label": "抖音",
+        "short": "DY",
+        "color": "#111827",
+        "url": "https://creator.douyin.com/",
+        "home_url": "https://www.douyin.com/",
+    },
+    "bilibili": {
+        "id": "bilibili",
+        "label": "B站",
+        "short": "BILI",
+        "color": "#00a1d6",
+        "url": "https://passport.bilibili.com/login",
+        "home_url": "https://www.bilibili.com/",
+    },
+    "threads": {
+        "id": "threads",
+        "label": "Threads",
+        "short": "THD",
+        "color": "#111827",
+        "url": "https://www.threads.net/login",
+        "home_url": "https://www.threads.net/",
+    },
     "amazon": {
         "id": "amazon",
         "label": "Amazon",
@@ -291,6 +323,12 @@ _PLATFORM_ALIASES = {
     "yahoo_mail": "yahoo",
     "mail": "email",
     "webmail": "email",
+    "xhs": "xiaohongshu",
+    "rednote": "xiaohongshu",
+    "小红书": "xiaohongshu",
+    "抖音": "douyin",
+    "b站": "bilibili",
+    "bili": "bilibili",
 }
 
 PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -306,6 +344,10 @@ PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
     "linkedin": ("linkedin.com",),
     "telegram": ("telegram.org",),
     "pinterest": ("pinterest.com",),
+    "xiaohongshu": ("xiaohongshu.com",),
+    "douyin": ("douyin.com",),
+    "bilibili": ("bilibili.com",),
+    "threads": ("threads.net",),
     "amazon": ("amazon.", "sellercentral."),
     "shopify": ("shopify.com", "myshopify.com"),
     "shopee": ("shopee.",),
@@ -798,7 +840,7 @@ def auto_autofill_open_tabs(
     filled_any: list[str] = []
 
     with cdp.CDPBrowserSession(profile_dir, timeout=3.0) as session:
-        targets = session.list_pages()
+        targets = session.page_targets()
         candidates: list[tuple[str, dict[str, Any]]] = []
         for t in targets:
             url = str(t.get("url") or "")

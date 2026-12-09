@@ -61,3 +61,29 @@ def api_delete_ai_web(profile_id: str):
     if not ok:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": "窗口不存在"}})
     return {"data": {"deleted": True, "profile_id": profile_id}}
+
+
+@router.post("/api/v1/ai-web/export")
+def api_export_ai_web(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    raw_ids = body.get("profile_ids")
+    ids = [str(x) for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else None
+    try:
+        bundle = ai_web_ops.export_ai_environments(
+            profile_ids=ids or None,
+            platform=str(body.get("platform") or "all"),
+            include_proxy_secret=bool(body.get("include_proxy_secret", True)),
+            include_cookies=bool(body.get("include_cookies", True)),
+        )
+        return {"data": bundle}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "EXPORT_EMPTY", "message": str(exc)}})
+
+
+@router.post("/api/v1/ai-web/import")
+def api_import_ai_web(payload: dict[str, Any]):
+    try:
+        res = ai_web_ops.import_ai_environments(payload or {})
+        return {"data": res}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "IMPORT_INVALID", "message": str(exc)}})

@@ -49,7 +49,7 @@
   box-shadow: -4px 6px 18px rgb(9 9 11 / 12%);
 }
 .agent-edge-handle[hidden] { display: none !important; }
-.shell:has(#agentDock.open) :is(#openSideAgentBtn, #homeHeroAgentBtn) { display: none; }
+.shell:has(#agentDock.open) :is(.agent-trigger, #homeHeroAgentBtn) { display: none; }
 
 /* Dock shell */
 .agent-dock {

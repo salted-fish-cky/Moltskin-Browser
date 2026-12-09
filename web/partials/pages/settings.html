@@ -21,7 +21,7 @@
                 <div class="upd-meta">
                   <div class="upd-ver-row">
                     <span class="upd-brand">Moltskin Desktop</span>
-                    <span class="upd-ver-pill mono" id="updCurVer" data-no-i18n>v0.13.0-beta</span>
+                    <span class="upd-ver-pill mono" id="updCurVer" data-no-i18n>v1.0.1</span>
                     <span class="upd-status-tag" id="updStatusTag" hidden></span>
                   </div>
                   <div class="upd-desc" id="updDescText">所有浏览器环境指纹、Cookie 登录态、代理 IP 与加密密钥均独立保存在本地数据目录，升级版本不会删除或重置任何数据。</div>
@@ -140,6 +140,19 @@
                       <option value="fa">فارسی</option>
                       <option value="ar">العربية</option>
                     </select>
+                  </div>
+                </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">常态驻留后台</div>
+                    <div class="pref-desc" id="bgResidentDesc">开启时关闭面板仍保留菜单栏与后台服务（适合定时发帖与 MCP）；关闭后关窗且无运行窗口即彻底退出并清理全部后台进程，可直接卸载移入废纸篓</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <div class="pref-seg" id="sBgResidentSeg" role="radiogroup" aria-label="常态驻留后台">
+                      <button type="button" class="active" data-bg-resident="true" role="radio" aria-checked="true">开启</button>
+                      <button type="button" data-bg-resident="false" role="radio" aria-checked="false">关闭（彻底防残留）</button>
+                    </div>
                   </div>
                 </div>
               </div>

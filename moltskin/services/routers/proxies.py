@@ -73,6 +73,11 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
         compatible = True
     except ValueError:
         compatible = False
+    row_keys = set(row.keys())
+    ip_type = row["ip_type"] if "ip_type" in row_keys else None
+    isp_org = row["isp_org"] if "isp_org" in row_keys else None
+    purity_score = row["purity_score"] if "purity_score" in row_keys else None
+    usage_label = row["usage_label"] if "usage_label" in row_keys else None
     return {
         "id": row["id"],
         "name": row["name"],
@@ -88,6 +93,11 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
         "latitude": row["latitude"],
         "longitude": row["longitude"],
         "latency_ms": row["latency_ms"],
+        "isp_org": isp_org,
+        "ip_type": ip_type,
+        "ip_type_label": proxy_checker.IP_TYPE_LABELS.get(ip_type or "", "") if ip_type else None,
+        "purity_score": purity_score,
+        "usage_label": usage_label,
         "status": row["status"],
         "last_checked_at": row["last_checked_at"],
         "created_at": row["created_at"],

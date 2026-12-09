@@ -102,11 +102,49 @@ def _ensure_ai_table(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute("DROP TABLE IF EXISTS ai_web_accounts")
+    # Ensure live IP check telemetry columns exist on ai_web_guards
+    aw_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ai_web_guards)")}
+    for col, ddl in (
+        ("last_ip_type", "TEXT NOT NULL DEFAULT ''"),
+        ("last_isp_org", "TEXT NOT NULL DEFAULT ''"),
+        ("last_checked_at", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if aw_cols and col not in aw_cols:
+            conn.execute(f"ALTER TABLE ai_web_guards ADD COLUMN {col} {ddl}")
     # Upgrade legacy group name if present
     conn.execute(
         "UPDATE groups SET name = ? WHERE id = ? AND name = 'AI · 网页账号池'",
         (AI_WEB_GROUP_NAME, AI_WEB_GROUP_ID),
     )
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        fixed_flag = conn.execute("SELECT value FROM settings WHERE key='ai_starter_locale_fix_v1'").fetchone()
+        if not fixed_flag:
+            # Repair un-proxied starter AI windows that previously received random fr-FR / ja-JP locales
+            conn.execute(
+                "UPDATE profiles SET browser_language='zh-CN', browser_timezone='Asia/Shanghai', locale_auto=1 "
+                "WHERE proxy_id IS NULL AND social_platform='deepseek' AND browser_language NOT LIKE 'zh%'"
+            )
+            conn.execute(
+                "UPDATE profiles SET browser_language='en-US', browser_timezone='America/Los_Angeles', locale_auto=1 "
+                "WHERE proxy_id IS NULL AND social_platform IN ('chatgpt','claude','gemini','grok','perplexity') "
+                "AND browser_language NOT LIKE 'en%'"
+            )
+            # If a platform has only 1 window and was left in noisy mode without multi-account need, normalize to pure_native
+            for pk in AI_WEB_KEYS:
+                cnt = conn.execute("SELECT COUNT(*) FROM profiles WHERE social_platform=?", (pk,)).fetchone()[0]
+                if cnt == 1:
+                    conn.execute(
+                        "UPDATE profiles SET chromium_canvas_noise=0, chromium_audio_noise=0 WHERE social_platform=?",
+                        (pk,),
+                    )
+                    conn.execute(
+                        "UPDATE ai_web_guards SET fp_mode='pure_native' "
+                        "WHERE profile_id IN (SELECT id FROM profiles WHERE social_platform=?)",
+                        (pk,),
+                    )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key, value) VALUES ('ai_starter_locale_fix_v1', 'true')"
+            )
 
 
 def _primary_ai_platform(raw_sp: str, meta_plat: str = "") -> str:
@@ -142,13 +180,17 @@ def _build_hardened_bundle(
         proxy_country=px_country,
         proxy_timezone=px_timezone,
     )
-    # For overseas AI platforms without a checked proxy yet, ensure clean US-West English baseline
-    # while keeping `locale_auto=1` so binding a JP/SG/UK/US proxy auto-syncs at launch.
+    # Without a bound proxy: DeepSeek defaults to zh-CN/Asia/Shanghai; overseas AI defaults to clean en-US baseline
+    # while keeping `locale_auto=1` so binding any proxy auto-syncs locale & timezone at launch.
     lang = str(preset.get("browser_language") or "en-US")
     tz = str(preset.get("browser_timezone") or "America/Los_Angeles")
-    if not px_country and platform != "deepseek" and lang.lower().startswith("zh"):
-        lang = "en-US"
-        tz = "America/Los_Angeles"
+    if not px_country:
+        if platform == "deepseek":
+            lang = "zh-CN"
+            tz = "Asia/Shanghai"
+        else:
+            lang = "en-US"
+            tz = "America/Los_Angeles"
 
     use_noise = 1 if fp_mode == "isolated_persona" else 0
     preset["browser_language"] = lang
@@ -176,10 +218,118 @@ def _short_hw_label(raw_label: str, raw_webgl: str, raw_plat: str) -> str:
     return "未固定硬件画像"
 
 
+def _score_tier_meta(score: int) -> tuple[str, str]:
+    if score >= 90:
+        return ("excellent", "极佳")
+    if score >= 75:
+        return ("good", "良好")
+    if score >= 55:
+        return ("fair", "一般")
+    return ("risk", "高危")
+
+
+def _compute_ip_score(
+    *,
+    plat_key: str,
+    has_proxy: bool,
+    proxy_status: str,
+    country: str,
+    ip_type: str,
+    ip_lock: bool,
+    ip_drifted: bool,
+    has_conflict: bool,
+    latency_ms: int | None,
+) -> int:
+    """0–100 IP purity & stability score modeled on Ping0 / IPQualityScore / Scamalytics."""
+    is_overseas = plat_key != "deepseek"
+    c_up = (country or "").strip().upper()
+    region_blocked = bool(is_overseas and c_up in _OVERSEAS_AI_BLOCKED_REGIONS)
+
+    # 1. Region & isolation (40 pts)
+    if has_proxy:
+        if proxy_status == "failed":
+            reg_pts = 0
+        elif region_blocked:
+            reg_pts = 0
+        else:
+            reg_pts = 40
+    else:
+        if not is_overseas:
+            reg_pts = 36
+        elif region_blocked:
+            reg_pts = 4
+        else:
+            reg_pts = 12
+
+    # 2. ASN / Network purity (30 pts) — datacenter IPs penalized heavily for Claude / OpenAI
+    if not has_proxy and is_overseas:
+        asn_pts = 10
+    elif ip_type == "residential_isp":
+        asn_pts = 30
+    elif ip_type == "datacenter":
+        asn_pts = 6 if plat_key == "claude" else 10
+    else:
+        asn_pts = 24 if (has_proxy or not is_overseas) else 12
+
+    # 3. Fixed IP lock & multi-account isolation (20 pts)
+    if ip_drifted:
+        iso_pts = 0
+    elif has_conflict:
+        iso_pts = 4
+    elif has_proxy and ip_lock:
+        iso_pts = 20
+    elif has_proxy:
+        iso_pts = 15
+    else:
+        iso_pts = 14 if not is_overseas else 6
+
+    # 4. Connectivity & latency (10 pts)
+    if has_proxy and proxy_status == "failed":
+        lat_pts = 0
+    elif latency_ms is not None:
+        lat_pts = 10 if latency_ms <= 250 else (7 if latency_ms <= 600 else 4)
+    else:
+        lat_pts = 8 if (has_proxy or not is_overseas) else 5
+
+    return max(0, min(100, reg_pts + asn_pts + iso_pts + lat_pts))
+
+
+def _compute_fp_score(
+    *,
+    plat_key: str,
+    webrtc_ok: bool,
+    persona_ok: bool,
+    cross_os: bool,
+    locale_ok: bool,
+    fp_mode: str,
+    platform_window_count: int,
+    hardware_concurrency: int,
+    device_memory: int,
+    geolocation: str,
+) -> int:
+    """0–100 browser fingerprint consistency score modeled on BrowserScan / PixelScan / CreepJS."""
+    # 1. Host OS & GPU consistency (30 pts)
+    os_pts = 30 if persona_ok else (12 if cross_os else 6)
+    # 2. WebRTC leak protection (25 pts)
+    rtc_pts = 25 if webrtc_ok else 5
+    # 3. Locale / timezone / geo alignment (20 pts)
+    geo_ok = geolocation in ("auto", "blocked", "custom")
+    loc_pts = (15 if locale_ok else 5) + (5 if geo_ok else 2)
+    # 4. Anti-degradation / anti-correlation noise policy (15 pts)
+    if platform_window_count <= 1:
+        noise_pts = 15 if fp_mode == "pure_native" else 11
+    else:
+        noise_pts = 15 if fp_mode == "isolated_persona" else 10
+    # 5. Hardware concurrency & memory realism (10 pts)
+    hw_pts = 10 if (hardware_concurrency >= 4 and device_memory >= 4) else 7
+    return max(0, min(100, os_pts + rtc_pts + loc_pts + noise_pts + hw_pts))
+
+
 def _audit_row(
     r: sqlite3.Row,
     plat_key: str,
     shared_ip_peers: list[str],
+    platform_window_count: int = 1,
 ) -> dict[str, Any]:
     issues: list[str] = []
     score = 0
@@ -214,6 +364,7 @@ def _audit_row(
         issues.append("浏览器语言/时区未对齐海外代理区域")
 
     has_proxy = bool(r["proxy_id"])
+    is_overseas_ai = plat_key != "deepseek"
     ip_lock = bool(int(r["ai_ip_lock"] or 0))
     locked_ip = str(r["ai_locked_exit_ip"] or "").strip()
     cur_ip = str(r["proxy_exit_ip"] or "").strip()
@@ -221,7 +372,10 @@ def _audit_row(
     has_conflict = len(shared_ip_peers) > 0
 
     if not has_proxy:
-        issues.append("未绑定独立代理（本机直连易触发地区风控）")
+        if is_overseas_ai:
+            issues.append("未绑定独立代理（本机直连易触发地区风控）")
+        else:
+            score += 25
     else:
         if has_conflict:
             issues.append(f"与同平台窗口「{'、'.join(shared_ip_peers[:2])}」共用代理 IP")
@@ -238,9 +392,12 @@ def _audit_row(
     if has_conflict or ip_drifted or not webrtc_ok or cross_os:
         grade = "at_risk"
         grade_label = "存在风控隐患"
-    elif not has_proxy:
+    elif not has_proxy and is_overseas_ai:
         grade = "needs_proxy"
         grade_label = "指纹已加固 · 待绑代理"
+    elif not has_proxy and not is_overseas_ai:
+        grade = "hardened"
+        grade_label = "国内直连稳态"
     elif score >= 85:
         grade = "hardened"
         grade_label = "高稳态防封"
@@ -250,9 +407,44 @@ def _audit_row(
 
     fp_mode = str(r["ai_fp_mode"] or ("isolated_persona" if int(r["chromium_canvas_noise"] or 0) else "pure_native"))
     hw_short = _short_hw_label(str(r["ai_hardware_label"] or ""), str(r["chromium_webgl"] or ""), raw_plat)
+    saved_ip_type = str(r["ai_last_ip_type"] or "") if "ai_last_ip_type" in r.keys() else ""
+    saved_isp_org = str(r["ai_last_isp_org"] or "") if "ai_last_isp_org" in r.keys() else ""
+
+    ip_score = _compute_ip_score(
+        plat_key=plat_key,
+        has_proxy=has_proxy,
+        proxy_status=str(r["proxy_status"] or ""),
+        country=str(r["proxy_country"] or ""),
+        ip_type=saved_ip_type,
+        ip_lock=ip_lock,
+        ip_drifted=ip_drifted,
+        has_conflict=has_conflict,
+        latency_ms=r["proxy_latency"],
+    )
+    fp_score = _compute_fp_score(
+        plat_key=plat_key,
+        webrtc_ok=webrtc_ok,
+        persona_ok=persona_ok,
+        cross_os=cross_os,
+        locale_ok=locale_ok,
+        fp_mode=fp_mode,
+        platform_window_count=platform_window_count,
+        hardware_concurrency=int(r["chromium_hardware_concurrency"] or 8),
+        device_memory=int(r["chromium_device_memory"] or 8),
+        geolocation=str(r["geolocation"] or "auto"),
+    )
+    total_score = round(ip_score * 0.55 + fp_score * 0.45)
+    score_tier, score_label = _score_tier_meta(total_score)
 
     return {
         "stability_score": score,
+        "ip_score": ip_score,
+        "fp_score": fp_score,
+        "total_score": total_score,
+        "score_tier": score_tier,
+        "score_label": score_label,
+        "ip_type": saved_ip_type or "unknown",
+        "isp_org": saved_isp_org,
         "stability_grade": grade,
         "stability_label": grade_label,
         "needs_harden": needs_harden,
@@ -290,12 +482,14 @@ def list_dashboard(platform: str = "all", grade_filter: str = "all") -> dict[str
                    aw.fp_mode AS ai_fp_mode,
                    aw.ip_lock AS ai_ip_lock,
                    aw.locked_exit_ip AS ai_locked_exit_ip,
-                   aw.hardware_label AS ai_hardware_label
+                   aw.hardware_label AS ai_hardware_label,
+                   aw.last_ip_type AS ai_last_ip_type,
+                   aw.last_isp_org AS ai_last_isp_org
               FROM profiles p
               LEFT JOIN groups g ON g.id = p.group_id
               LEFT JOIN proxies px ON px.id = p.proxy_id
               LEFT JOIN ai_web_guards aw ON aw.profile_id = p.id
-             ORDER BY p.created_at ASC, p.id ASC
+             ORDER BY CASE WHEN p.sort_order > 0 THEN 0 ELSE 1 END, p.sort_order ASC, p.created_at ASC, p.id ASC
             """
         ).fetchall()
 
@@ -329,7 +523,7 @@ def list_dashboard(platform: str = "all", grade_filter: str = "all") -> dict[str
                 if other_r["proxy_id"] == r["proxy_id"] or (my_ip and other_ip and my_ip == other_ip):
                     peers.append(str(other_r["name"]))
 
-        audit = _audit_row(r, plat_key, peers)
+        audit = _audit_row(r, plat_key, peers, platform_window_count=counts_by_plat.get(plat_key, 1))
 
         if platform and platform != "all" and plat_key != platform and platform not in ai_plats:
             continue
@@ -469,6 +663,7 @@ def create_stable_window(payload: dict[str, Any]) -> dict[str, Any]:
             udd = config.PROFILES_DIR / pid
             udd.mkdir(mode=0o700, parents=True, exist_ok=True)
             mode_tag = "纯净真机" if fp_mode == "pure_native" else "微噪隔离"
+            next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
             conn.execute(
                 """
                 INSERT INTO profiles (
@@ -481,7 +676,7 @@ def create_stable_window(payload: dict[str, Any]) -> dict[str, Any]:
                   chromium_canvas_noise, chromium_audio_noise,
                   startup_page, startup_urls, social_platform,
                   account_username, account_password,
-                  user_data_dir, status, created_at, updated_at
+                  sort_order, user_data_dir, status, created_at, updated_at
                 ) VALUES (
                   ?, ?, ?, ?, ?, ?, 'native', 'chromium',
                   ?, ?, ?,
@@ -492,7 +687,7 @@ def create_stable_window(payload: dict[str, Any]) -> dict[str, Any]:
                   ?, ?,
                   'custom', ?, ?,
                   ?, ?,
-                  ?, 'ready', ?, ?
+                  ?, ?, 'ready', ?, ?
                 )
                 """,
                 (
@@ -517,10 +712,15 @@ def create_stable_window(payload: dict[str, Any]) -> dict[str, Any]:
                     raw_plat,
                     uname,
                     pw_enc,
+                    next_ord,
                     str(udd),
                     ts,
                     ts,
                 ),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO profile_modules(profile_id, module) VALUES (?, 'ai_web')",
+                (pid,),
             )
 
         conn.execute(
@@ -987,6 +1187,62 @@ def check_ai_window(profile_id: str, *, probe_direct: bool = True) -> dict[str, 
     else:
         verdict = "pass"
 
+    live_ip_score = _compute_ip_score(
+        plat_key=plat_key,
+        has_proxy=has_proxy,
+        proxy_status=str(probe.get("status") or ("ok" if exit_ip else "unchecked")),
+        country=country,
+        ip_type=ip_type,
+        ip_lock=ip_lock,
+        ip_drifted=ip_drifted,
+        has_conflict=bool(win.get("shared_ip_conflict")),
+        latency_ms=latency_ms,
+    )
+    live_fp_score = int(win.get("fp_score") or 0)
+    live_total_score = round(live_ip_score * 0.55 + live_fp_score * 0.45)
+    live_tier, live_score_label = _score_tier_meta(live_total_score)
+
+    # Persist live probed ASN / IP type so table scores stay accurate across page refreshes
+    if ip_type and ip_type != "unknown":
+        with db.session() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_web_guards (profile_id, platform, fp_mode, ip_lock, locked_exit_ip, hardware_label, last_ip_type, last_isp_org, last_checked_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(profile_id) DO UPDATE SET
+                  last_ip_type = excluded.last_ip_type,
+                  last_isp_org = excluded.last_isp_org,
+                  last_checked_at = excluded.last_checked_at,
+                  updated_at = excluded.updated_at
+                """,
+                (
+                    profile_id,
+                    plat_key,
+                    str(win.get("fp_mode") or "pure_native"),
+                    1 if ip_lock else 0,
+                    locked_ip,
+                    str(win.get("hardware_short") or ""),
+                    ip_type,
+                    isp_org[:160],
+                    now_iso,
+                    now_iso,
+                ),
+            )
+
+    clean_ip_for_link = exit_ip if (exit_ip and "." in exit_ip or ":" in exit_ip) else ""
+    verify_links = [
+        {
+            "label": "Scamalytics 欺诈分",
+            "url": f"https://scamalytics.com/ip/{clean_ip_for_link}" if clean_ip_for_link else "https://scamalytics.com/ip",
+        },
+        {
+            "label": "Ping0 IP 纯净度",
+            "url": f"https://ping0.cc/ip/{clean_ip_for_link}" if clean_ip_for_link else "https://ping0.cc/",
+        },
+        {"label": "BrowserScan 指纹", "url": "https://www.browserscan.net/"},
+        {"label": "PixelScan 一致性", "url": "https://pixelscan.net/"},
+    ]
+
     return {
         "profile_id": profile_id,
         "name": win.get("name") or "",
@@ -998,6 +1254,12 @@ def check_ai_window(profile_id: str, *, probe_direct: bool = True) -> dict[str, 
         "has_proxy": has_proxy,
         "needs_harden": bool(win.get("needs_harden")),
         "stability_score": int(win.get("stability_score") or 0),
+        "ip_score": live_ip_score,
+        "fp_score": live_fp_score,
+        "total_score": live_total_score,
+        "score_tier": live_tier,
+        "score_label": live_score_label,
+        "external_verify_links": verify_links,
         "exit_ip": exit_ip or ("未绑代理" if not has_proxy else "连接失败"),
         "connection_mode": "独立代理" if has_proxy else "系统直连",
         "country": country,
@@ -1032,4 +1294,693 @@ def check_all_ai_windows(platform: str = "all") -> dict[str, Any]:
         "warn_count": warn_cnt,
         "block_count": block_cnt,
         "reports": reports,
+    }
+
+
+def _infer_ai_platform_from_any(item: dict[str, Any], fallback: str = "claude") -> str:
+    guard = item.get("ai_guard") if isinstance(item.get("ai_guard"), dict) else {}
+    for cand in (guard.get("platform"), item.get("platform"), item.get("social_platform")):
+        for p in social_accounts.parse_platforms(str(cand or "")):
+            if p in AI_WEB_CATALOG:
+                return p
+    hay_parts = [str(item.get("name") or "")]
+    for u in item.get("startup_urls") or []:
+        hay_parts.append(str(u))
+    for ck in (item.get("cookies") or [])[:40]:
+        if isinstance(ck, dict):
+            hay_parts.append(str(ck.get("domain") or ""))
+    hay = " ".join(hay_parts).lower()
+    for key, needles in (
+        ("claude", ("claude", "anthropic")),
+        ("chatgpt", ("chatgpt", "openai")),
+        ("gemini", ("gemini",)),
+        ("grok", ("grok", "x.ai")),
+        ("perplexity", ("perplexity",)),
+        ("deepseek", ("deepseek",)),
+    ):
+        if any(n in hay for n in needles):
+            return key
+    return fallback if fallback in AI_WEB_CATALOG else "claude"
+
+
+def _exportable_profile_cookies(row: sqlite3.Row) -> list[dict[str, Any]]:
+    from . import cdp, cookies as cookie_store
+
+    raw_items: list[dict[str, Any]] = []
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    if row["status"] == "running":
+        try:
+            raw_items = cdp.export_live_cookies(pdir)
+            cookie_store.save_portable_chromium_cookies(pdir, raw_items)
+        except Exception:  # noqa: BLE001
+            raw_items = []
+    if not raw_items:
+        try:
+            raw_items = cookie_store.read_cookies(pdir, engine="chromium")
+        except Exception:  # noqa: BLE001
+            raw_items = []
+    return [
+        c
+        for c in raw_items
+        if isinstance(c, dict)
+        and not (c.get("partitionKey") or c.get("isPartitionedAttributeSet") or c.get("originAttributes"))
+    ]
+
+
+def export_ai_environments(
+    *,
+    profile_ids: list[str] | None = None,
+    platform: str = "all",
+    include_proxy_secret: bool = True,
+    include_cookies: bool = True,
+) -> dict[str, Any]:
+    """Export 1:1 portable AI environment bundle (fingerprint + AI guard + proxy + optional cookies)."""
+    with db.session() as conn:
+        _ensure_ai_table(conn)
+        rows = conn.execute(
+            """
+            SELECT p.*,
+                   g.name AS group_name,
+                   px.name AS proxy_name,
+                   px.protocol AS proxy_protocol,
+                   px.host AS proxy_host,
+                   px.port AS proxy_port,
+                   px.username AS proxy_username,
+                   px.password AS proxy_password,
+                   px.exit_ip AS proxy_exit_ip,
+                   px.country AS proxy_country,
+                   px.timezone AS proxy_timezone,
+                   px.status AS proxy_status,
+                   aw.platform AS ai_platform,
+                   aw.fp_mode AS ai_fp_mode,
+                   aw.ip_lock AS ai_ip_lock,
+                   aw.locked_exit_ip AS ai_locked_exit_ip,
+                   aw.hardware_label AS ai_hardware_label,
+                   aw.last_ip_type AS ai_last_ip_type,
+                   aw.last_isp_org AS ai_last_isp_org
+              FROM profiles p
+              LEFT JOIN groups g ON g.id = p.group_id
+              LEFT JOIN proxies px ON px.id = p.proxy_id
+              LEFT JOIN ai_web_guards aw ON aw.profile_id = p.id
+             ORDER BY CASE WHEN p.sort_order > 0 THEN 0 ELSE 1 END, p.sort_order ASC, p.created_at ASC, p.id ASC
+            """
+        ).fetchall()
+
+    id_filter = {str(x).strip() for x in (profile_ids or []) if str(x).strip()}
+    environments: list[dict[str, Any]] = []
+
+    for r in rows:
+        if id_filter and r["id"] not in id_filter:
+            continue
+        plats = social_accounts.parse_platforms(r["social_platform"] or "")
+        ai_plats = [k for k in plats if k in AI_WEB_CATALOG]
+        if not id_filter and not ai_plats and not r["ai_platform"]:
+            continue
+        plat_key = _primary_ai_platform(r["social_platform"] or "", r["ai_platform"] or "")
+        if not id_filter and platform and platform != "all" and plat_key != platform and platform not in ai_plats:
+            continue
+
+        fp_mode = str(r["ai_fp_mode"] or ("isolated_persona" if int(r["chromium_canvas_noise"] or 0) else "pure_native"))
+        proxy_obj = None
+        if r["proxy_id"] and r["proxy_host"] and r["proxy_port"]:
+            raw_pw = ""
+            if include_proxy_secret and r["proxy_password"]:
+                try:
+                    raw_pw = secret_store.decrypt(r["proxy_password"]) or ""
+                except Exception:  # noqa: BLE001
+                    raw_pw = ""
+            proxy_obj = {
+                "name": r["proxy_name"] or f"{r['proxy_host']}:{r['proxy_port']}",
+                "protocol": r["proxy_protocol"] or "http",
+                "host": r["proxy_host"],
+                "port": int(r["proxy_port"]),
+                "username": r["proxy_username"] or "",
+                "password": raw_pw,
+                "exit_ip": r["proxy_exit_ip"] or "",
+                "country": r["proxy_country"] or "",
+                "timezone": r["proxy_timezone"] or "",
+                "status": r["proxy_status"] or "unchecked",
+            }
+
+        cookies_out = _exportable_profile_cookies(r) if include_cookies else []
+        try:
+            startup_urls = json.loads(r["startup_urls"] or "[]")
+        except Exception:  # noqa: BLE001
+            startup_urls = [AI_WEB_CATALOG[plat_key]["url"]]
+        try:
+            tags = json.loads(r["tags"] or "[]")
+        except Exception:  # noqa: BLE001
+            tags = []
+
+        environments.append(
+            {
+                "name": r["name"],
+                "social_platform": r["social_platform"] or plat_key,
+                "group": r["group_name"] or AI_WEB_GROUP_NAME,
+                "tags": tags,
+                "remark": r["remark"] or "",
+                "chromium_version": r["chromium_version"] or "",
+                "chromium_user_agent": r["chromium_user_agent"] or "",
+                "chromium_platform": r["chromium_platform"] or "",
+                "chromium_webgl": r["chromium_webgl"] or "",
+                "chromium_screen": r["chromium_screen"] or "",
+                "browser_window_size": r["browser_window_size"] or "",
+                "browser_language": r["browser_language"] or "",
+                "browser_timezone": r["browser_timezone"] or "",
+                "locale_auto": bool(int(r["locale_auto"] if r["locale_auto"] is not None else 1)),
+                "local_fonts": r["local_fonts"] or "standard",
+                "media_capture": r["media_capture"] or "standard",
+                "geolocation": r["geolocation"] or "auto",
+                "geolocation_latitude": r["geolocation_latitude"],
+                "geolocation_longitude": r["geolocation_longitude"],
+                "geolocation_accuracy": float(r["geolocation_accuracy"] or 0),
+                "webrtc_policy": r["webrtc_policy"] or "proxy",
+                "hardware_reporting": r["hardware_reporting"] or "standard",
+                "canvas_readback": r["canvas_readback"] or "standard",
+                "webgl_debug_info": r["webgl_debug_info"] or "standard",
+                "chromium_js_heap_mb": int(r["chromium_js_heap_mb"] or 0),
+                "chromium_mute_audio": bool(r["chromium_mute_audio"]),
+                "chromium_renderer_limit": int(r["chromium_renderer_limit"] or 0),
+                "chromium_hardware_concurrency": int(r["chromium_hardware_concurrency"] or 0),
+                "chromium_device_memory": int(r["chromium_device_memory"] or 0),
+                "chromium_canvas_noise": bool(r["chromium_canvas_noise"]),
+                "chromium_audio_noise": bool(r["chromium_audio_noise"]),
+                "startup_page": r["startup_page"] or "custom",
+                "startup_urls": startup_urls or [AI_WEB_CATALOG[plat_key]["url"]],
+                "block_images": bool(r["block_images"]),
+                "headless": bool(r["headless"]),
+                "ai_guard": {
+                    "platform": plat_key,
+                    "fp_mode": fp_mode,
+                    "ip_lock": bool(int(r["ai_ip_lock"] or 0)),
+                    "locked_exit_ip": str(r["ai_locked_exit_ip"] or ""),
+                    "hardware_label": str(r["ai_hardware_label"] or ""),
+                },
+                "proxy": proxy_obj,
+                "cookies": cookies_out,
+            }
+        )
+
+    if not environments:
+        raise ValueError("没有可导出的 AI 防封环境")
+
+    return {
+        "kind": "moltskin_ai_env_bundle",
+        "version": 1,
+        "exported_at": db.now(),
+        "include_proxy_secret": bool(include_proxy_secret),
+        "include_cookies": bool(include_cookies),
+        "count": len(environments),
+        "environments": environments,
+    }
+
+
+def import_ai_environments(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import portable AI environment bundle, standard moltskin-profiles.json, or raw Cookie JSON.
+
+    By default (`overwrite_existing=True`), if a target window (`target_profile_id`) or a matching
+    existing AI window (by name or platform) already exists, the imported fingerprint, proxy, IP lock,
+    and cookies take precedence and overwrite the existing window in-place.
+    """
+    from . import cookies as cookie_store, launcher
+
+    adapt_cross_os = bool(payload.get("adapt_cross_os", False))
+    overwrite_existing = bool(payload.get("overwrite_existing", True))
+    explicit_target_id = str(payload.get("target_profile_id") or "").strip()
+    fallback_plat = str(payload.get("platform") or "claude").strip().lower()
+    if fallback_plat not in AI_WEB_CATALOG:
+        fallback_plat = "claude"
+
+    raw_bundle: Any = payload.get("bundle")
+    if raw_bundle is None and isinstance(payload.get("text"), str) and payload["text"].strip():
+        text = payload["text"].strip()
+        try:
+            raw_bundle = json.loads(text)
+        except json.JSONDecodeError:
+            # Support pasting Netscape cookies directly
+            parsed_ck, _ = cookie_store.parse_payload(text)
+            if not parsed_ck:
+                raise ValueError("无法解析导入内容：请提供有效的环境 .json 文件或 Cookie 数据")
+            raw_bundle = {"environments": [{"cookies": parsed_ck, "platform": fallback_plat}]}
+    elif raw_bundle is None and ("environments" in payload or "profiles" in payload):
+        raw_bundle = payload
+
+    if raw_bundle is None:
+        raise ValueError("请先上传或粘贴 AI 环境配置 JSON")
+
+    raw_list: list[dict[str, Any]] = []
+    if isinstance(raw_bundle, list):
+        if raw_bundle and isinstance(raw_bundle[0], dict) and ("domain" in raw_bundle[0] and "value" in raw_bundle[0]):
+            raw_list = [{"cookies": raw_bundle, "platform": fallback_plat}]
+        else:
+            raw_list = [x for x in raw_bundle if isinstance(x, dict)]
+    elif isinstance(raw_bundle, dict):
+        if isinstance(raw_bundle.get("environments"), list):
+            raw_list = [x for x in raw_bundle["environments"] if isinstance(x, dict)]
+        elif isinstance(raw_bundle.get("profiles"), list):
+            raw_list = [x for x in raw_bundle["profiles"] if isinstance(x, dict)]
+        elif isinstance(raw_bundle.get("cookies"), list) and "name" not in raw_bundle:
+            raw_list = [{"cookies": raw_bundle["cookies"], "platform": fallback_plat}]
+        elif "name" in raw_bundle or "chromium_platform" in raw_bundle:
+            raw_list = [raw_bundle]
+
+    if not raw_list:
+        raise ValueError("环境包中未找到可导入的窗口配置")
+
+    host_family = chromium_presets.resolve_os_family("auto")
+    result_items: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    created_cnt = 0
+    updated_cnt = 0
+    total_cookies = 0
+    claimed_existing_ids: set[str] = set()
+    ts = db.now()
+
+    for idx, env in enumerate(raw_list, start=1):
+        try:
+            plat_key = _infer_ai_platform_from_any(env, fallback=fallback_plat)
+            cat = AI_WEB_CATALOG[plat_key]
+            guard_in = env.get("ai_guard") if isinstance(env.get("ai_guard"), dict) else {}
+            has_fp_fields = any(
+                bool(env.get(k))
+                for k in ("chromium_platform", "chromium_user_agent", "chromium_webgl", "chromium_screen")
+            )
+            fp_mode = str(guard_in.get("fp_mode") or ("isolated_persona" if env.get("chromium_canvas_noise") else "pure_native"))
+            if fp_mode not in ("pure_native", "isolated_persona"):
+                fp_mode = "pure_native"
+
+            # Check whether an existing window should be overwritten in-place
+            target_existing: sqlite3.Row | None = None
+            req_name = str(env.get("name") or "").strip()
+            with db.session() as conn:
+                _ensure_ai_table(conn)
+                if explicit_target_id and len(raw_list) == 1:
+                    target_existing = conn.execute(
+                        "SELECT * FROM profiles WHERE id=?", (explicit_target_id,)
+                    ).fetchone()
+                elif overwrite_existing:
+                    if req_name:
+                        cand = conn.execute(
+                            "SELECT * FROM profiles WHERE LOWER(name)=LOWER(?) LIMIT 1",
+                            (req_name,),
+                        ).fetchone()
+                        if cand and str(cand["id"]) not in claimed_existing_ids:
+                            target_existing = cand
+                    if target_existing is None:
+                        plat_cands = conn.execute(
+                            "SELECT p.* FROM profiles p "
+                            "LEFT JOIN ai_web_guards aw ON aw.profile_id = p.id "
+                            "WHERE p.social_platform = ? OR aw.platform = ? "
+                            "ORDER BY CASE WHEN p.sort_order > 0 THEN 0 ELSE 1 END, p.sort_order ASC, p.created_at ASC",
+                            (plat_key, plat_key),
+                        ).fetchall()
+                        for cand in plat_cands:
+                            if str(cand["id"]) not in claimed_existing_ids:
+                                target_existing = cand
+                                break
+
+            if target_existing is not None and target_existing["status"] == "running":
+                try:
+                    launcher.stop(str(target_existing["id"]))
+                except Exception:  # noqa: BLE001
+                    pass
+
+            with db.session() as conn:
+                _ensure_ai_table(conn)
+                # 1. Upsert/match group
+                gname = str(env.get("group") or AI_WEB_GROUP_NAME).strip() or AI_WEB_GROUP_NAME
+                grow = conn.execute("SELECT id FROM groups WHERE name=?", (gname,)).fetchone()
+                if grow:
+                    gid = str(grow["id"])
+                else:
+                    gid = f"grp_{os.urandom(6).hex()}"
+                    conn.execute(
+                        "INSERT INTO groups(id, name, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, NULL, 28, ?, ?)",
+                        (gid, gname, ts, ts),
+                    )
+
+                # 2. Upsert/match proxy (imported proxy takes precedence over existing proxy)
+                proxy_id: str | None = None
+                px_in = env.get("proxy") if isinstance(env.get("proxy"), dict) else None
+                if px_in and px_in.get("host") and px_in.get("port"):
+                    proto = str(px_in.get("protocol") or "http").strip().lower()
+                    if proto not in ("http", "https", "socks5"):
+                        proto = "http"
+                    host = str(px_in.get("host")).strip()
+                    port = int(px_in.get("port"))
+                    puser = str(px_in.get("username") or "").strip()
+                    raw_pw = str(px_in.get("password") or "")
+                    enc_pw = (secret_store.encrypt(raw_pw) or "") if raw_pw else ""
+
+                    match = conn.execute(
+                        "SELECT id, password, exit_ip, country, timezone FROM proxies "
+                        "WHERE protocol=? AND LOWER(host)=? AND port=? AND COALESCE(username,'')=? LIMIT 1",
+                        (proto, host.lower(), port, puser),
+                    ).fetchone()
+                    if match:
+                        proxy_id = str(match["id"])
+                        if enc_pw:
+                            conn.execute("UPDATE proxies SET password=?, updated_at=? WHERE id=?", (enc_pw, ts, proxy_id))
+                        if px_in.get("exit_ip"):
+                            conn.execute(
+                                "UPDATE proxies SET exit_ip=?, country=?, timezone=?, status=COALESCE(NULLIF(?,'unchecked'), status), updated_at=? WHERE id=?",
+                                (
+                                    str(px_in.get("exit_ip") or ""),
+                                    str(px_in.get("country") or ""),
+                                    str(px_in.get("timezone") or ""),
+                                    str(px_in.get("status") or "unchecked"),
+                                    ts,
+                                    proxy_id,
+                                ),
+                            )
+                    else:
+                        proxy_id = f"px_{os.urandom(6).hex()}"
+                        pstatus = str(px_in.get("status") or "unchecked")
+                        if pstatus not in ("ok", "slow", "failed", "mismatch", "unchecked"):
+                            pstatus = "unchecked"
+                        conn.execute(
+                            """
+                            INSERT INTO proxies(
+                              id, name, protocol, host, port, username, password,
+                              exit_ip, country, timezone, status, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                proxy_id,
+                                str(px_in.get("name") or f"{host}:{port}")[:120],
+                                proto,
+                                host,
+                                port,
+                                puser or None,
+                                enc_pw,
+                                str(px_in.get("exit_ip") or "") or None,
+                                str(px_in.get("country") or "") or None,
+                                str(px_in.get("timezone") or "") or None,
+                                pstatus,
+                                ts,
+                                ts,
+                            ),
+                        )
+
+                eff_proxy_id = proxy_id or (str(target_existing["proxy_id"]) if (target_existing and target_existing["proxy_id"] and "proxy" not in env) else None)
+
+                # 3. Resolve fingerprint (imported fingerprint takes 100% precedence!)
+                src_plat = str(env.get("chromium_platform") or "")
+                need_preset = not src_plat or (adapt_cross_os and not src_plat.startswith(host_family))
+                fallback_preset, px_exit_ip = _build_hardened_bundle(conn, plat_key, fp_mode=fp_mode, proxy_id=eff_proxy_id)
+
+                if target_existing is not None and not has_fp_fields:
+                    # Pure-cookie import onto an existing window: keep existing window's hardened fingerprint
+                    c_plat = str(target_existing["chromium_platform"] or fallback_preset["chromium_platform"])
+                    c_ua = str(target_existing["chromium_user_agent"] or fallback_preset["chromium_user_agent"])
+                    c_webgl = str(target_existing["chromium_webgl"] or fallback_preset["chromium_webgl"])
+                    c_screen = str(target_existing["chromium_screen"] or fallback_preset["chromium_screen"])
+                    c_winsize = str(target_existing["browser_window_size"] or fallback_preset["browser_window_size"])
+                    c_hc = int(target_existing["chromium_hardware_concurrency"] or fallback_preset["chromium_hardware_concurrency"])
+                    c_dm = int(target_existing["chromium_device_memory"] or fallback_preset["chromium_device_memory"])
+                    c_lang = str(target_existing["browser_language"] or fallback_preset["browser_language"])
+                    c_tz = str(target_existing["browser_timezone"] or fallback_preset["browser_timezone"])
+                    c_canvas = int(target_existing["chromium_canvas_noise"] or 0)
+                    c_audio = int(target_existing["chromium_audio_noise"] or 0)
+                else:
+                    c_plat = fallback_preset["chromium_platform"] if need_preset else src_plat
+                    c_ua = fallback_preset["chromium_user_agent"] if (need_preset or not env.get("chromium_user_agent")) else str(env.get("chromium_user_agent"))
+                    c_webgl = fallback_preset["chromium_webgl"] if need_preset else str(env.get("chromium_webgl") or "")
+                    c_screen = fallback_preset["chromium_screen"] if (need_preset or not env.get("chromium_screen")) else str(env.get("chromium_screen"))
+                    c_winsize = fallback_preset["browser_window_size"] if (need_preset or not env.get("browser_window_size")) else str(env.get("browser_window_size"))
+                    c_hc = int(fallback_preset["chromium_hardware_concurrency"]) if (need_preset or not env.get("chromium_hardware_concurrency")) else int(env.get("chromium_hardware_concurrency") or 0)
+                    c_dm = int(fallback_preset["chromium_device_memory"]) if (need_preset or not env.get("chromium_device_memory")) else int(env.get("chromium_device_memory") or 0)
+                    c_lang = str(env.get("browser_language") or fallback_preset["browser_language"])
+                    c_tz = str(env.get("browser_timezone") or fallback_preset["browser_timezone"])
+                    c_canvas = int(bool(env.get("chromium_canvas_noise", fp_mode == "isolated_persona")))
+                    c_audio = int(bool(env.get("chromium_audio_noise", fp_mode == "isolated_persona")))
+
+                c_webrtc = str(env.get("webrtc_policy") or "proxy")
+                if c_webrtc not in ("standard", "proxy", "disabled"):
+                    c_webrtc = "proxy"
+                c_geo = str(env.get("geolocation") or "auto")
+                if c_geo not in ("standard", "blocked", "auto", "custom"):
+                    c_geo = "auto"
+
+                raw_urls = env.get("startup_urls") if isinstance(env.get("startup_urls"), list) else []
+                clean_urls = [str(u) for u in raw_urls if str(u).startswith(("http://", "https://"))][:10] or [cat["url"]]
+                spage = str(env.get("startup_page") or "custom")
+                if spage not in ("default", "dashboard", "blank", "restore", "custom"):
+                    spage = "custom"
+                tags = [str(t) for t in (env.get("tags") or [cat["label"], "跨机同步"]) if str(t).strip()][:12]
+
+                if target_existing is not None:
+                    pid = str(target_existing["id"])
+                    claimed_existing_ids.add(pid)
+                    udd = config.stored_profile_directory(pid, target_existing["user_data_dir"])
+                    udd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    final_name = str(target_existing["name"])
+                    if req_name and req_name != final_name:
+                        conflict = conn.execute(
+                            "SELECT 1 FROM profiles WHERE LOWER(name)=LOWER(?) AND id!=?",
+                            (req_name, pid),
+                        ).fetchone()
+                        if not conflict:
+                            final_name = req_name
+
+                    conn.execute(
+                        """
+                        UPDATE profiles SET
+                          name = ?,
+                          proxy_id = ?,
+                          tags = CASE WHEN ? THEN ? ELSE tags END,
+                          remark = CASE WHEN ? != '' THEN ? ELSE remark END,
+                          chromium_version = ?,
+                          chromium_platform = ?,
+                          chromium_user_agent = ?,
+                          chromium_webgl = ?,
+                          chromium_screen = ?,
+                          browser_window_size = ?,
+                          browser_language = ?,
+                          browser_timezone = ?,
+                          locale_auto = ?,
+                          local_fonts = ?,
+                          media_capture = ?,
+                          geolocation = ?,
+                          geolocation_latitude = ?,
+                          geolocation_longitude = ?,
+                          geolocation_accuracy = ?,
+                          webrtc_policy = ?,
+                          hardware_reporting = ?,
+                          canvas_readback = ?,
+                          webgl_debug_info = ?,
+                          chromium_js_heap_mb = ?,
+                          chromium_mute_audio = ?,
+                          chromium_renderer_limit = ?,
+                          chromium_hardware_concurrency = ?,
+                          chromium_device_memory = ?,
+                          chromium_canvas_noise = ?,
+                          chromium_audio_noise = ?,
+                          startup_page = ?,
+                          startup_urls = ?,
+                          block_images = ?,
+                          headless = ?,
+                          social_platform = ?,
+                          updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            final_name,
+                            eff_proxy_id,
+                            1 if "tags" in env else 0,
+                            json.dumps(tags, ensure_ascii=False),
+                            str(env.get("remark") or ""),
+                            str(env.get("remark") or "")[:400],
+                            str(env.get("chromium_version") or target_existing["chromium_version"] or ""),
+                            c_plat,
+                            c_ua,
+                            c_webgl,
+                            c_screen,
+                            c_winsize,
+                            c_lang,
+                            c_tz,
+                            1 if bool(env.get("locale_auto", True)) else 0,
+                            str(env.get("local_fonts") if env.get("local_fonts") in ("standard", "restricted") else (target_existing["local_fonts"] or "standard")),
+                            str(env.get("media_capture") if env.get("media_capture") in ("standard", "blocked") else (target_existing["media_capture"] or "standard")),
+                            c_geo,
+                            env.get("geolocation_latitude"),
+                            env.get("geolocation_longitude"),
+                            float(env.get("geolocation_accuracy") or 0),
+                            c_webrtc,
+                            str(env.get("hardware_reporting") if env.get("hardware_reporting") in ("standard", "limited") else (target_existing["hardware_reporting"] or "standard")),
+                            str(env.get("canvas_readback") if env.get("canvas_readback") in ("standard", "blocked") else (target_existing["canvas_readback"] or "standard")),
+                            str(env.get("webgl_debug_info") if env.get("webgl_debug_info") in ("standard", "blocked") else (target_existing["webgl_debug_info"] or "standard")),
+                            int(env.get("chromium_js_heap_mb") or 0),
+                            1 if bool(env.get("chromium_mute_audio", False)) else 0,
+                            int(env.get("chromium_renderer_limit") or 0),
+                            c_hc,
+                            c_dm,
+                            c_canvas,
+                            c_audio,
+                            spage,
+                            json.dumps(clean_urls, ensure_ascii=False),
+                            1 if bool(env.get("block_images", False)) else 0,
+                            1 if bool(env.get("headless", False)) else 0,
+                            plat_key,
+                            ts,
+                            pid,
+                        ),
+                    )
+                    action_kind = "updated"
+                    updated_cnt += 1
+                else:
+                    base_name = req_name or cat["label"]
+                    final_name = db.available_profile_name(conn, base_name)
+                    pid = f"pf_{os.urandom(6).hex()}"
+                    claimed_existing_ids.add(pid)
+                    udd = config.PROFILES_DIR / pid
+                    udd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
+
+                    conn.execute(
+                        """
+                        INSERT INTO profiles (
+                          id, name, group_id, proxy_id, tags, remark, os, engine,
+                          chromium_version, chromium_platform, chromium_user_agent, chromium_webgl,
+                          chromium_screen, browser_window_size,
+                          browser_language, browser_timezone, locale_auto,
+                          local_fonts, media_capture, geolocation, geolocation_latitude, geolocation_longitude, geolocation_accuracy,
+                          webrtc_policy, hardware_reporting, canvas_readback, webgl_debug_info,
+                          chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit,
+                          chromium_hardware_concurrency, chromium_device_memory,
+                          chromium_canvas_noise, chromium_audio_noise,
+                          startup_page, startup_urls, block_images, headless,
+                          social_platform, sort_order, user_data_dir, status, created_at, updated_at
+                        ) VALUES (
+                          ?, ?, ?, ?, ?, ?, 'native', 'chromium',
+                          ?, ?, ?, ?,
+                          ?, ?,
+                          ?, ?, ?,
+                          ?, ?, ?, ?, ?, ?,
+                          ?, ?, ?, ?,
+                          ?, ?, ?,
+                          ?, ?,
+                          ?, ?,
+                          ?, ?, ?, ?,
+                          ?, ?, ?, 'ready', ?, ?
+                        )
+                        """,
+                        (
+                            pid,
+                            final_name,
+                            gid,
+                            eff_proxy_id,
+                            json.dumps(tags, ensure_ascii=False),
+                            str(env.get("remark") or f"{cat['label']} 跨机导入防封环境")[:400],
+                            str(env.get("chromium_version") or ""),
+                            c_plat,
+                            c_ua,
+                            c_webgl,
+                            c_screen,
+                            c_winsize,
+                            c_lang,
+                            c_tz,
+                            1 if bool(env.get("locale_auto", True)) else 0,
+                            str(env.get("local_fonts") if env.get("local_fonts") in ("standard", "restricted") else "standard"),
+                            str(env.get("media_capture") if env.get("media_capture") in ("standard", "blocked") else "standard"),
+                            c_geo,
+                            env.get("geolocation_latitude"),
+                            env.get("geolocation_longitude"),
+                            float(env.get("geolocation_accuracy") or 0),
+                            c_webrtc,
+                            str(env.get("hardware_reporting") if env.get("hardware_reporting") in ("standard", "limited") else "standard"),
+                            str(env.get("canvas_readback") if env.get("canvas_readback") in ("standard", "blocked") else "standard"),
+                            str(env.get("webgl_debug_info") if env.get("webgl_debug_info") in ("standard", "blocked") else "standard"),
+                            int(env.get("chromium_js_heap_mb") or 0),
+                            1 if bool(env.get("chromium_mute_audio", False)) else 0,
+                            int(env.get("chromium_renderer_limit") or 0),
+                            c_hc,
+                            c_dm,
+                            c_canvas,
+                            c_audio,
+                            spage,
+                            json.dumps(clean_urls, ensure_ascii=False),
+                            1 if bool(env.get("block_images", False)) else 0,
+                            1 if bool(env.get("headless", False)) else 0,
+                            plat_key,
+                            next_ord,
+                            str(udd),
+                            ts,
+                            ts,
+                        ),
+                    )
+                    action_kind = "created"
+                    created_cnt += 1
+
+                cur_mod = conn.execute("SELECT module FROM profile_modules WHERE profile_id=?", (pid,)).fetchone()
+                merged_mod = db.format_profile_modules(
+                    [*db.parse_profile_modules(cur_mod["module"] if cur_mod else ""), "ai_web"]
+                )
+                conn.execute(
+                    "INSERT INTO profile_modules(profile_id, module) VALUES (?, ?) "
+                    "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
+                    (pid, merged_mod),
+                )
+
+                ip_lock = 1 if bool(guard_in.get("ip_lock", False)) else 0
+                locked_ip = str(guard_in.get("locked_exit_ip") or (px_exit_ip if ip_lock else "")).strip()
+                hw_label = (
+                    fallback_preset["template_label"]
+                    if need_preset
+                    else str(guard_in.get("hardware_label") or c_webgl.split("|")[0] or fallback_preset["template_label"])
+                )
+                conn.execute(
+                    """
+                    INSERT INTO ai_web_guards (profile_id, platform, fp_mode, ip_lock, locked_exit_ip, hardware_label, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(profile_id) DO UPDATE SET
+                      platform = excluded.platform,
+                      fp_mode = excluded.fp_mode,
+                      ip_lock = excluded.ip_lock,
+                      locked_exit_ip = excluded.locked_exit_ip,
+                      hardware_label = excluded.hardware_label,
+                      updated_at = excluded.updated_at
+                    """,
+                    (pid, plat_key, fp_mode, ip_lock, locked_ip, hw_label, ts),
+                )
+
+            # 4. Restore cookies if bundled
+            applied_ck = 0
+            raw_cookies = env.get("cookies")
+            if raw_cookies:
+                ck_items, _ = cookie_store.parse_payload(raw_cookies)
+                clean_ck = [
+                    c
+                    for c in ck_items
+                    if not (c.get("partitionKey") or c.get("isPartitionedAttributeSet") or c.get("originAttributes"))
+                ]
+                if clean_ck:
+                    ck_res = cookie_store.write_cookies(udd, clean_ck, mode="replace", engine="chromium")
+                    applied_ck = int(ck_res.get("applied") or 0)
+                    total_cookies += applied_ck
+
+            result_items.append(
+                {
+                    "profile_id": pid,
+                    "name": final_name,
+                    "platform": plat_key,
+                    "action": action_kind,
+                    "has_proxy": bool(eff_proxy_id),
+                    "cookies_applied": applied_ck,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            skipped.append({"index": idx, "name": str(env.get("name") or f"#{idx}"), "reason": str(exc)})
+
+    if not result_items and skipped:
+        raise ValueError(f"导入失败：{skipped[0]['reason']}")
+
+    db.log("ai_web.import", None, {"created": created_cnt, "updated": updated_cnt, "cookies": total_cookies})
+    return {
+        "created": created_cnt,
+        "updated": updated_cnt,
+        "total": len(result_items),
+        "cookies_restored": total_cookies,
+        "items": result_items,
+        "skipped": skipped,
     }
